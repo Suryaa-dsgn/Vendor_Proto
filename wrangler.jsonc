@@ -1,0 +1,12 @@
+// Cloudflare Workers config: serve the built Vite app as static assets only (no Worker code).
+// Having this file stops `wrangler deploy` from trying to auto-configure Vite (which needs Vite 6+).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vendor-proto",
+  "compatibility_date": "2026-11-28",
+  "assets": {
+    "directory": "./dist",
+    // React Router deep links such as /work/JB-1 fall back to index.html.
+    "not_found_handling": "single-page-application"
+  }
+}
