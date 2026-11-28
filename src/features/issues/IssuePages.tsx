@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 import { registerFile, revokeFile } from '@/mock/previews';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, Input, Label, Textarea } from '@/components/ui/primitives';
-import { CommandErrorNotice, DetailHeader, EmptyState, Notice, PhotoThumb, SampleTag } from '@/components/patterns';
+import { CommandErrorNotice, DetailHeader, EmptyState, Notice, PhotoThumb } from '@/components/patterns';
 import { useCommand } from '@/components/use-command';
 import { ISSUE_STATUS_LABEL, JobNotFound, useOwnJob } from '../jobs/JobDetailPage';
 
@@ -141,7 +141,7 @@ export function NewIssuePage() {
         <Button size="lg" block className="mt-5" onClick={send} loading={cmd.pending}>
           Send to Arth
         </Button>
-        <p className="mt-2 text-center text-label text-muted-foreground">Arth usually replies in the app during office hours (sample policy).</p>
+        <p className="mt-2 text-center text-label text-muted-foreground">Arth usually replies in the app during office hours.</p>
       </Card>
     </div>
   );
@@ -200,7 +200,7 @@ export function IssueThreadPage() {
       {issue.fee && (
         <Card className="mb-4">
           <p className="flex flex-wrap items-center gap-2 font-medium">
-            Extra fee: {formatINR(issue.fee.amountINR)} <SampleTag />
+            Extra fee: {formatINR(issue.fee.amountINR)}
             <Badge tone={issue.fee.decision === 'approved' ? 'success' : issue.fee.decision === 'declined' ? 'danger' : 'warning'}>
               {issue.fee.decision === 'pending' ? 'Needs Arth approval' : issue.fee.decision === 'approved' ? 'Approved by Arth' : 'Not approved'}
             </Badge>

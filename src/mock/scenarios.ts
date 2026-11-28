@@ -132,7 +132,7 @@ export const SCENARIOS: ScenarioDef[] = [
       b.time(at(-5, 11)).start(j29).step(j29, 'visit_office').time(at(-5, 12, 10)).step(j29, 'collect_document').submit(j29, 2);
       b.time(at(-5, 15)).review(j29, true);
       b.w = must(markPacked(b.w, { jobId: j29, vendorId: 'v-ravi', requestId: rid() })).world;
-      b.w = must(reportPhysicalHandover(b.w, { jobId: j29, vendorId: 'v-ravi', method: 'courier', courierRef: 'DC-55120 (sample)', requestId: rid() })).world;
+      b.w = must(reportPhysicalHandover(b.w, { jobId: j29, vendorId: 'v-ravi', method: 'courier', courierRef: 'DC-55120', requestId: rid() })).world;
       b.time(at(-4, 11)).w = must(opsConfirmPhysicalReceipt(b.w, OPS, j29)).world;
       b.time(at(-3, 16)).w = must(opsCompleteJob(b.w, OPS, j29)).world;
       // Expired past offer.

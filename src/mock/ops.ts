@@ -311,7 +311,7 @@ export function opsConfirmPhysicalReceipt(w0: World, actor: Actor, jobId: string
   const job = opsJob(w, jobId);
   if (!job || job.status !== 'handed_to_arth') return fail('invalid_state', 'Vendor has not reported a handover yet.');
   job.status = 'awaiting_arth_closeout';
-  job.handover = { ...job.handover!, status: 'received_by_arth', receivedAt: w.clock, receivedBy: 'Arth office (sample)' };
+  job.handover = { ...job.handover!, status: 'received_by_arth', receivedAt: w.clock, receivedBy: 'Arth office' };
   const step = job.steps.find((s) => s.id === 'hand_over');
   if (step) step.doneAt = w.clock;
   jobEvent(w, job, 'Arth received the original documents');

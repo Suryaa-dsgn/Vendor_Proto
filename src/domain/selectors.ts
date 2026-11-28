@@ -5,7 +5,7 @@
  */
 import { isAfterOrEqual } from './core';
 import { isRevokedJob } from './transitions';
-import type { AppNotification, Issue, JobStatus, VendorJob, VendorOffer, World } from './types';
+import type { AppNotification, Issue, JobStatus, StepId, VendorJob, VendorOffer, World } from './types';
 
 export function selectVendorProfile(w: World, vendorId: string) {
   const v = w.vendors.find((x) => x.id === vendorId);
@@ -226,3 +226,94 @@ export function workSummary(w: World, vendorId: string) {
   const g = groupJobs(w, vendorId);
   return { toWorkOn: g.attention.length + g.progress.length, waiting: g.waiting.length };
 }
+
+// ---- Presentation helpers for the redesigned screens (pure, vendor-scoped input) ----
+
+/**
+ * Pages Arth asked to redo on the latest rejected version (1-based).
+ * Reasons are free text in this prototype; "page N" mentions are parsed. A reason that
+ * names no page (e.g. "wrong document") means every page must be retaken.
+ */
+export function flaggedPages(job: VendorJob): number[] {
+  const latest = job.evidenceVersions.at(-1);
+  if (!latest?.review || latest.review.decision !== 'rejected_with_reason') return [];
+  const total = Math.max(latest.files.length, job.approvedInstructionPacket?.expectedPages ?? 0);
+  const found = [...(latest.review.reason ?? '').matchAll(/page\s+(\d+)/gi)].map((m) => Number(m[1])).filter((n) => n >= 1 && n <= Math.max(total, 1));
+  const unique = [...new Set(found)].sort((a, b) => a - b);
+  return unique.length ? unique : Array.from({ length: total }, (_, i) => i + 1);
+}
+
+export const pagesLabel = (pages: number[], total: number) =>
+  pages.length === 0 || pages.length >= total ? 'all pages' : pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.slice(0, -1).join(', ')} and ${pages.at(-1)}`;
+
+export type StageState = 'done' | 'current' | 'waiting' | 'todo';
+export interface JourneyStage {
+  id: string;
+  label: string;
+  state: StageState;
+  at?: string;
+  note?: string;
+}
+
+/**
+ * Vendor-facing progress derived from the job. Unlike the raw step list, a QC rejection
+ * does NOT restart progress: earlier work stays done and a "Fix photos" stage is inserted.
+ */
+export function journey(job: VendorJob): JourneyStage[] {
+  const step = (id: StepId) => job.steps.find((s) => s.id === id);
+  const firstSubmit = job.evidenceVersions[0]?.submittedAt;
+  const latest = job.evidenceVersions.at(-1);
+  const approvedAt = job.evidenceVersions.find((v) => v.review?.decision === 'approved')?.review?.reviewedAt;
+  const s = job.status;
+  const reviewing = s === 'evidence_submitted' || s === 'under_ops_review';
+  const stages: JourneyStage[] = [
+    { id: 'start', label: 'Start work', state: s === 'confirmed' || s === 'ready_to_start' ? 'current' : 'done', at: job.eventLog.find((e) => /^Work started/.test(e.text))?.at },
+    { id: 'visit', label: 'Visit the office', state: step('visit_office')?.doneAt ? 'done' : 'todo', at: step('visit_office')?.doneAt },
+    { id: 'collect', label: 'Collect the document', state: step('collect_document')?.doneAt ? 'done' : 'todo', at: step('collect_document')?.doneAt },
+    { id: 'photos', label: 'Send photos to Arth', state: firstSubmit ? 'done' : 'todo', at: firstSubmit },
+  ];
+  if (job.evidenceVersions.some((v) => v.review?.decision === 'rejected_with_reason') || s === 'changes_requested') {
+    stages.push({
+      id: 'fix',
+      label: 'Fix photos',
+      state: s === 'changes_requested' ? 'current' : 'done',
+      at: s === 'changes_requested' ? undefined : latest?.submittedAt,
+      note: `${job.evidenceVersions.filter((v) => v.review?.decision === 'rejected_with_reason').length} correction round(s)`,
+    });
+  }
+  stages.push({ id: 'review', label: 'Arth checks photos', state: approvedAt ? 'done' : reviewing ? 'waiting' : 'todo', at: approvedAt });
+  if (job.steps.some((x) => x.id === 'hand_over')) {
+    const h = job.handover;
+    stages.push({
+      id: 'handover',
+      label: 'Hand over originals',
+      state: h?.reportedAt ? 'done' : s === 'qc_approved' || s === 'physical_handover_pending' ? 'current' : 'todo',
+      at: h?.reportedAt,
+    });
+    stages.push({ id: 'received', label: 'Arth receives originals', state: h?.receivedAt ? 'done' : s === 'handed_to_arth' ? 'waiting' : 'todo', at: h?.receivedAt });
+  }
+  stages.push({ id: 'closed', label: 'Job closed', state: s === 'completed' ? 'done' : s === 'awaiting_arth_closeout' ? 'waiting' : 'todo', at: job.completedAt });
+  // The first not-done stage becomes current when the vendor has work to do and nothing else is marked.
+  if (!stages.some((x) => x.state === 'current' || x.state === 'waiting')) {
+    const first = stages.find((x) => x.state === 'todo');
+    if (first) first.state = 'current';
+  }
+  return stages;
+}
+
+/** One-line "what's happening" for waiting jobs (no vendor action). */
+export function waitingSummary(job: VendorJob): { title: string; since?: string } {
+  switch (job.status) {
+    case 'evidence_submitted':
+    case 'under_ops_review':
+      return { title: 'Arth is checking your photos', since: job.evidenceVersions.at(-1)?.submittedAt };
+    case 'handed_to_arth':
+      return { title: 'Waiting for Arth to receive the originals', since: job.handover?.reportedAt };
+    case 'awaiting_arth_closeout':
+      return { title: 'Arth is closing the job', since: job.handover?.receivedAt ?? job.evidenceVersions.at(-1)?.review?.reviewedAt };
+    default:
+      return { title: JOB_STATUS_LABEL[job.status] };
+  }
+}
+
+export const isFinishedJob = (job: VendorJob) => ['completed', 'cancelled', 'reassigned'].includes(job.status);

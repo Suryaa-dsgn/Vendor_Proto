@@ -8,8 +8,8 @@ import { cn } from '@/lib/utils';
 export function SplitView({ list, detail, hasDetail }: { list: React.ReactNode; detail: React.ReactNode; hasDetail: boolean }) {
   return (
     <div className="lg:grid lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)] lg:gap-10">
-      <section className={cn('min-w-0', hasDetail && 'hidden lg:block')}>{list}</section>
-      <section className={cn('min-w-0', !hasDetail && 'hidden lg:block')}>
+      <section data-testid="list-pane" className={cn('min-w-0', hasDetail && 'hidden lg:block')}>{list}</section>
+      <section data-testid="detail-pane" className={cn('min-w-0', !hasDetail && 'hidden lg:block')}>
         <div className="max-w-[640px] animate-fade-up">{detail}</div>
       </section>
     </div>

@@ -35,19 +35,28 @@ const VIEWPORTS = [
   { name: '1440', width: 1440, height: 900 },
 ];
 
-/** [file, scenario, path resolver, mobile-only?] */
+/** [file, scenario, path resolver] */
+const job = (ref, sub = '') => (w) => `/work/${w.jobs.find((j) => j.ref === ref && j.vendorId === 'v-ravi').id}${sub}`;
+const offer = (ref, q = '') => (w) => `/offers/${w.offers.find((o) => o.recipientVendorId === 'v-ravi' && o.ref.includes(ref)).id}${q}`;
 const SHOTS = [
   ['01-my-work', 'full', () => '/work'],
-  ['02-offers', 'full', () => '/offers'],
-  ['03-offer-detail', 'fresh_offer', (w) => `/offers/${w.offers.find((o) => o.recipientVendorId === 'v-ravi').id}`],
-  ['04-job-confirmed', 'assigned', (w) => `/work/${w.jobs[0].id}`],
-  ['05-changes-requested', 'qc_rework', (w) => `/work/${w.jobs[0].id}/evidence`],
-  ['06-blocker-issue', 'blocker', (w) => `/work/${w.jobs[0].id}/issues/${w.jobs[0].issues[0].id}`],
-  ['07-handover', 'handover', (w) => `/work/${w.jobs[0].id}/handover`],
-  ['08-expired-long-office', 'expired', () => '/offers'],
-  ['09-notifications', 'full', () => '/notifications'],
-  ['10-empty-work', 'fresh_offer', () => '/work'],
-  ['11-offline', 'offline', (w) => `/offers/${w.offers.find((o) => o.recipientVendorId === 'v-ravi').id}`],
+  ['02-my-work-history', 'full', () => '/work?view=history'],
+  ['03-offers', 'full', () => '/offers'],
+  ['04-offers-history', 'full', () => '/offers?view=history'],
+  ['05-offer-detail', 'fresh_offer', offer('AV-2041')],
+  ['06-offer-waiting', 'full', offer('AV-2044')],
+  ['07-job-confirmed', 'assigned', job('AV-2041')],
+  ['08-job-in-progress', 'full', job('AV-2038')],
+  ['09-job-rework-AV-2035', 'full', job('AV-2035')],
+  ['10-evidence-retake', 'full', job('AV-2035', '/evidence')],
+  ['11-job-waiting-AV-2032', 'full', job('AV-2032')],
+  ['12-job-completed-AV-2029', 'full', job('AV-2029')],
+  ['13-blocker-issue', 'blocker', (w) => `/work/${w.jobs[0].id}/issues/${w.jobs[0].issues[0].id}`],
+  ['14-handover', 'handover', job('AV-2041', '/handover')],
+  ['15-expired-long-office', 'expired', () => '/offers'],
+  ['16-notifications', 'full', () => '/notifications'],
+  ['17-empty-work', 'fresh_offer', () => '/work'],
+  ['18-offline', 'offline', offer('AV-2041')],
 ];
 
 async function seed(page, scenario) {

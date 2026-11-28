@@ -24,8 +24,8 @@ export default {
         sans: ['"Inter Variable"', 'Inter', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
       },
       fontSize: {
-        label: ['0.8125rem', { lineHeight: '1.25rem' }],
-        body: ['0.9375rem', { lineHeight: '1.5rem' }],
+        label: ['0.875rem', { lineHeight: '1.3rem' }],
+        body: ['1rem', { lineHeight: '1.55rem' }],
       },
       borderRadius: { card: '16px', btn: '12px' },
       boxShadow: {

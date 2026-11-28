@@ -2,6 +2,8 @@
 
 A mobile-first, responsive **vendor-only** web app / PWA prototype. It simulates how a field vendor would receive offers, get confirmed for a job, do the office work, send document photos for Arth review, fix requested changes, and hand over the physical originals, entirely inside the app.
 
+> **Redesigned 28 Nov 2026** from `ARTH_VENDOR_UI_REDESIGN_AUDIT_AND_CLAUDE_BRIEF_2026-11-28.md`: see [REDESIGN_CHANGES.md](REDESIGN_CHANGES.md).
+
 > **Prototype only.** Fictional data, no real authentication, no network calls, no uploads, no payments, no Nucleus or WebPortal connection, no WhatsApp/SMS. Built from the handoff pack in `../arth_vendor_prototype/` (files `00` to `05`). Brand tokens are provisional: see [BRAND_REVIEW_NEEDED.md](BRAND_REVIEW_NEEDED.md).
 
 ## Run it
@@ -21,17 +23,17 @@ npm run dev            # http://localhost:5180  (prototype controls included)
 | `npm run build` | Production build. **Prototype controls are excluded.** |
 | `npm run build:review` | Build that includes the controls (`/demo`), for product reviews. Serve with `npm run preview`. |
 | `npm run check` | typecheck + lint + test + build. |
-| `npm run screenshots -- http://localhost:5180` | With `npm run dev` running: writes the responsive screenshot set to `screenshots/` (320, 360, 390, 430, 768, 1280, 1440 px, plus a 200% zoom shot) and regenerates the PWA PNG icons. Uses your installed Edge or Chrome via `playwright-core`; nothing is downloaded. |
+| `npm run screenshots -- http://localhost:5180` | With `npm run dev` running: writes the responsive screenshot set to `screenshots/` (320, 360, 390, 430, 768, 1280, 1440 px, plus a 200% zoom shot; the pre-redesign set is kept in `screenshots/before/`) and regenerates the PWA PNG icons. Uses your installed Edge or Chrome via `playwright-core`; nothing is downloaded. |
 
 ## Demo walkthrough (about 3 minutes)
 
-1. Open `/work`. "Full demo" shows jobs at different stages, a priority **Action needed** card, a new offer and one waiting for assignment.
-2. **Offers → AV-2041 → I'm available.** The screen says *Response received. Waiting for confirmation.* No job exists yet.
-3. **Demo → Dispatch rounds → Close round and pick winner.** The offer turns into *Job confirmed*, and the job appears in My work.
-4. Open the job → **Start work** → **I visited the office** → **I collected the document** → **Add photos** (use *Use a sample photo* twice), tick the check, **Send for review**.
-5. **Demo → Request changes.** The vendor sees the exact reason. **Fix now** → *Start from these and replace the bad page* → remove page 2 → add a sample photo → **Send again**. Repeat to show a second rejection round if you want.
-6. **Demo → Approve photos.** Then **Hand over documents** → pack → *Courier collected* → **Report handover**. The status reads *Awaiting Arth confirmation*.
-7. **Demo → Confirm received by Arth → Close job.** Only now does the vendor see *Work completed*.
+1. Open `/work`. "Full demo" opens on **one** priority task (AV-2035, *Retake page 2*), then compact **Also to do** rows, a quiet **Waiting for Arth** section, and finished work behind the **History** switch.
+2. **Offers → AV-2041 → I'm available.** The screen says *Response received. Waiting for confirmation.* and explains what happens next. No job exists yet.
+3. **Demo → Dispatch rounds → Close round and pick winner.** The offer shows *Job confirmed* with **Go to job**, and the job becomes the next task in My work.
+4. Open the job → **Start work** → **I visited the office** → **I collected the document** → **Add photos** (use *Use a sample photo* twice), tick the check, **Send for review**. The job now shows a calm *Submitted to Arth* state with no buttons.
+5. **Demo → Request changes.** The job shows *Retake page 2* with the reason, the flagged page and *Kept* on the others; earlier steps stay done. **Retake page 2** opens page slots: replace only page 2 (camera, gallery or sample), then **Send again**.
+6. **Demo → Approve photos.** Then **Hand over documents** → pack → *Courier collected* → **Report handover**. The status reads *Waiting for Arth to confirm*.
+7. **Demo → Confirm received by Arth → Close job.** Only now does the job show *Work completed*, as a read-only record, and it moves to History.
 
 Other scenarios (Demo → Scenario): fresh offer and empty work, two vendors interested (switch persona to see "Assigned to another vendor"), expiring and withdrawn offers (with a very long office name), job just confirmed, QC rework, blocker plus extra-fee approval, handover, no network, cancellation/reassignment.
 
@@ -43,7 +45,7 @@ The Demo panel also has: an **Advance clock** control (the mock server clock is 
 src/
   app/            routes, responsive shell (sidebar ≥1024px, top bar + bottom nav below), store context, env
   design/         provisional CSS tokens (tokens.css)
-  components/     shadcn-style primitives (button, sheet, card, inputs) and product patterns (status badges, notices, thumbnails), useCommand
+  components/     shadcn-style primitives (button, sheet, inputs), layout.tsx (Hero, Row/RowList, Disclosure, Segmented, StageList, Facts), patterns (notices, thumbnails), useCommand
   domain/         typed entities, state transitions, vendor commands, vendor-scoped selectors, evidence validation, expiry sweep
   mock/           fictional fixtures, deterministic scenarios, async mock server adapter, store, in-memory photo previews,
                   ops.ts (simulated Ops/system authority: DEMO ONLY)

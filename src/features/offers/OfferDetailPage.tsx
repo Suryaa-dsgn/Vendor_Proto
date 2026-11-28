@@ -2,10 +2,12 @@ import * as React from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
+  ArrowRight,
   CalendarCheck,
+  Check,
   CheckCircle,
   ClockCountdown,
-  Hourglass,
+  HourglassMedium,
   Info,
   ListChecks,
   LockSimple,
@@ -16,15 +18,15 @@ import {
 } from '@phosphor-icons/react';
 import { useApi, useWorld } from '@/app/store-context';
 import { selectOffer } from '@/domain/selectors';
-import type { DeclineReason } from '@/domain/types';
-import { formatDayTime, formatDuration, minutesUntil } from '@/lib/format';
+import type { DeclineReason, VendorOffer } from '@/domain/types';
+import { formatDayTime, formatINR } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/primitives';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
-import { CommandErrorNotice, DetailHeader, EmptyState, KeyValue, Money, Notice, SampleTag } from '@/components/patterns';
+import { CommandErrorNotice, DetailHeader, EmptyState } from '@/components/patterns';
+import { Disclosure, DisclosureGroup, Facts, Hero } from '@/components/layout';
 import { useCommand } from '@/components/use-command';
-import { effectiveOfferStatus } from './OffersPage';
+import { RespondBy, effectiveOfferStatus } from './OffersPage';
 
 const DECLINE_REASONS: { id: DeclineReason; label: string }[] = [
   { id: 'busy', label: 'Busy' },
@@ -32,6 +34,43 @@ const DECLINE_REASONS: { id: DeclineReason; label: string }[] = [
   { id: 'cant_finish_on_time', label: "Can't finish on time" },
   { id: 'other', label: 'Other' },
 ];
+
+function OfferFacts({ offer, clock, open }: { offer: VendorOffer; clock: string; open: boolean }) {
+  return (
+    <Facts
+      items={[
+        { label: 'You earn', value: formatINR(offer.payoutINR), emphasis: true },
+        { label: 'Finish work by', value: formatDayTime(offer.deadlineISO, clock) },
+        { label: 'Time needed', value: offer.estimatedTurnaround },
+        ...(open ? [] : [{ label: 'Answer was due', value: formatDayTime(offer.responseDeadlineISO, clock) }]),
+      ]}
+    />
+  );
+}
+
+function Scope({ offer }: { offer: VendorOffer }) {
+  return (
+    <>
+      <p className="text-body">{offer.description}</p>
+      {offer.prerequisites.length > 0 && (
+        <>
+          <h3 className="mb-1.5 mt-4 text-[15px] font-semibold">Before you go</h3>
+          <ul className="space-y-1.5">
+            {offer.prerequisites.map((p) => (
+              <li key={p} className="flex gap-2 text-body">
+                <CheckCircle size={18} className="mt-1 shrink-0 text-muted-foreground" aria-hidden /> {p}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p className="mt-4 flex items-start gap-2 text-label text-muted-foreground">
+        <LockSimple size={18} className="mt-0.5 shrink-0" aria-hidden />
+        The exact counter and document details are shared only after Arth confirms the job for you.
+      </p>
+    </>
+  );
+}
 
 export function OfferDetailPage() {
   const { offerId = '' } = useParams();
@@ -59,13 +98,21 @@ export function OfferDetailPage() {
     return (
       <div>
         <DetailHeader title="Offer not found" backTo="/offers" backLabel="Back to offers" mobileOnlyBack />
-        <EmptyState icon={Info} title="We couldn't find this offer" body="It may not be offered to you, or the link is wrong." action={<Button asChild variant="secondary"><Link to="/offers">See my offers</Link></Button>} />
+        <EmptyState
+          icon={Info}
+          title="We couldn't find this offer"
+          body="It may not be offered to you, or the link is wrong."
+          action={
+            <Button asChild variant="secondary">
+              <Link to="/offers">See my offers</Link>
+            </Button>
+          }
+        />
       </div>
     );
   }
 
   const open = status === 'delivered' || status === 'viewed';
-  const left = minutesUntil(offer.responseDeadlineISO, clock);
 
   async function answer(available: boolean, r?: DeclineReason) {
     lastAnswer.current = { available, reason: r };
@@ -80,63 +127,42 @@ export function OfferDetailPage() {
   }
   const retry = () => lastAnswer.current && answer(lastAnswer.current.available, lastAnswer.current.reason);
 
-  return (
-    <div className="pb-28 lg:pb-0">
-      <DetailHeader title={offer.serviceLabel} eyebrow={offer.ref} backTo="/offers" backLabel="Back to offers" mobileOnlyBack />
+  const header = (
+    <DetailHeader
+      title={offer.serviceLabel}
+      eyebrow={
+        <span className="tabular">
+          {offer.ref} · {offer.broadArea}
+        </span>
+      }
+      backTo="/offers"
+      backLabel="Back to offers"
+      mobileOnlyBack
+    />
+  );
 
-      <StatusBlock status={status} offerJobId={offer.jobId} respondedAt={offer.respondedAt} reason={offer.declineReason} onCancel={() => setCancelOpen(true)} clock={clock} />
-
-      <Card className="mt-4">
-        <p className="flex items-start gap-2 text-[16px] font-medium">
+  // ---------------- Open: decide ----------------
+  if (open) {
+    return (
+      <div className="pb-36 lg:pb-0">
+        {header}
+        <div className="mb-4 rounded-[14px] bg-surface px-4 py-3">
+          <RespondBy offer={offer} clock={clock} />
+        </div>
+        <OfferFacts offer={offer} clock={clock} open />
+        <p className="mt-4 flex items-start gap-2 px-1 text-[16px] font-medium">
           <MapPin size={20} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
           <span className="min-w-0 break-words">{offer.officeLabel}</span>
         </p>
-        <p className="ml-7 text-body text-muted-foreground">{offer.broadArea}</p>
-        <div className="mt-4 border-t border-border pt-4">
-          <Money amount={offer.payoutINR} size="lg" label="Your payout" />
-          <p className="mt-1 text-label text-muted-foreground">Fixed amount set by Arth. Any approved office fee is handled separately.</p>
-        </div>
-        <dl className="mt-3 divide-y divide-border border-t border-border">
-          <KeyValue label="Finish work by">
-            <span className="inline-flex flex-wrap items-center gap-2">
-              {formatDayTime(offer.deadlineISO, clock)} <SampleTag />
-            </span>
-          </KeyValue>
-          <KeyValue label="Time needed">{offer.estimatedTurnaround}</KeyValue>
-          <KeyValue label="Respond by">
-            <span className="inline-flex flex-wrap items-center gap-2">
-              {formatDayTime(offer.responseDeadlineISO, clock)}
-              {open && <span className="font-normal text-muted-foreground">(about {formatDuration(Math.max(left, 0))} left)</span>}
-            </span>
-          </KeyValue>
-        </dl>
-      </Card>
 
-      <Card className="mt-4">
-        <h2 className="mb-2 flex items-center gap-2 text-[16px] font-semibold">
-          <ListChecks size={20} aria-hidden /> What you'll do
-        </h2>
-        <p className="text-body">{offer.description}</p>
-        {offer.prerequisites.length > 0 && (
-          <>
-            <h3 className="mb-1.5 mt-4 text-label font-semibold uppercase tracking-wide text-muted-foreground">Before you go</h3>
-            <ul className="space-y-1.5">
-              {offer.prerequisites.map((p) => (
-                <li key={p} className="flex gap-2 text-body">
-                  <CheckCircle size={18} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden /> {p}
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-        <p className="mt-4 flex items-start gap-2 rounded-[10px] bg-surface p-3 text-label text-muted-foreground">
-          <LockSimple size={18} className="mt-0.5 shrink-0" aria-hidden />
-          The exact office counter and document details are shared only after Arth confirms the job for you.
-        </p>
-      </Card>
+        <section aria-labelledby="scope-h" className="mt-6 px-1">
+          <h2 id="scope-h" className="mb-2 flex items-center gap-2 text-[17px] font-semibold">
+            <ListChecks size={20} aria-hidden /> What you'll do
+          </h2>
+          <Scope offer={offer} />
+        </section>
 
-      {open && (
-        <div className="fixed inset-x-0 bottom-[calc(64px+var(--safe-bottom))] z-20 border-t border-border bg-background/95 px-4 pb-3 pt-3 backdrop-blur lg:static lg:mt-5 lg:border-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none">
+        <div className="fixed inset-x-0 bottom-[calc(64px+var(--safe-bottom))] z-20 border-t border-border bg-background/95 px-4 pb-3 pt-3 backdrop-blur lg:static lg:mt-7 lg:rounded-[16px] lg:border lg:bg-surface lg:p-4 lg:backdrop-blur-none">
           <div className="mx-auto max-w-[640px]">
             <CommandErrorNotice state={respond.state} onRetry={retry} className="mb-3" />
             <div className="flex gap-3">
@@ -147,12 +173,51 @@ export function OfferDetailPage() {
                 I'm available
               </Button>
             </div>
-            <p className="mt-2 text-center text-label text-muted-foreground">Being available doesn't guarantee assignment. We'll confirm here.</p>
+            <p className="mt-2 text-center text-label text-muted-foreground">Being available doesn't guarantee assignment. Arth confirms one vendor.</p>
           </div>
         </div>
-      )}
-      {!open && <CommandErrorNotice state={respond.state} onRetry={retry} className="mt-4" />}
+        {declineSheet()}
+      </div>
+    );
+  }
 
+  // ---------------- Answered / closed: outcome first, offer details on demand ----------------
+  return (
+    <div>
+      {header}
+      {renderOutcome()}
+      <CommandErrorNotice state={respond.state} onRetry={retry} className="mt-4" />
+      <DisclosureGroup className="mt-6">
+        <Disclosure icon={Info} title="Offer details" meta={`${formatINR(offer.payoutINR)} · ${offer.officeLabel}`} defaultOpen={status === 'interested'}>
+          <OfferFacts offer={offer} clock={clock} open={false} />
+          <p className="mt-4 flex items-start gap-2 text-[16px] font-medium">
+            <MapPin size={20} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 break-words">{offer.officeLabel}</span>
+          </p>
+          <div className="mt-4">
+            <Scope offer={offer} />
+          </div>
+        </Disclosure>
+      </DisclosureGroup>
+
+      <Sheet open={cancelOpen} onOpenChange={setCancelOpen}>
+        <SheetContent title="Cancel availability?" description="Arth will not consider you for this job. You can't undo this for this offer.">
+          <CommandErrorNotice state={respond.state} onRetry={retry} className="mb-4" />
+          <div className="flex flex-col gap-2 sm:flex-row-reverse">
+            <Button variant="destructive" size="lg" className="flex-1" onClick={() => answer(false)} loading={respond.pending}>
+              Yes, cancel
+            </Button>
+            <Button variant="secondary" size="lg" className="flex-1" onClick={() => setCancelOpen(false)}>
+              Keep my response
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+    </div>
+  );
+
+  function declineSheet() {
+    return (
       <Sheet open={declineOpen} onOpenChange={setDeclineOpen}>
         <SheetContent title="Not available?" description="Optional: tell Arth why. This helps us send better offers.">
           <fieldset>
@@ -178,100 +243,91 @@ export function OfferDetailPage() {
           </Button>
         </SheetContent>
       </Sheet>
+    );
+  }
 
-      <Sheet open={cancelOpen} onOpenChange={setCancelOpen}>
-        <SheetContent title="Cancel availability?" description="Arth will not consider you for this job. You can't undo this for this offer.">
-          <CommandErrorNotice state={respond.state} onRetry={retry} className="mb-4" />
-          <div className="flex flex-col gap-2 sm:flex-row-reverse">
-            <Button variant="destructive" size="lg" className="flex-1" onClick={() => answer(false)} loading={respond.pending}>
-              Yes, cancel
-            </Button>
-            <Button variant="secondary" size="lg" className="flex-1" onClick={() => setCancelOpen(false)}>
-              Keep my response
-            </Button>
-          </div>
-        </SheetContent>
-      </Sheet>
-    </div>
-  );
-}
-
-function StatusBlock({
-  status,
-  offerJobId,
-  respondedAt,
-  reason,
-  onCancel,
-  clock,
-}: {
-  status: string;
-  offerJobId?: string;
-  respondedAt?: string;
-  reason?: DeclineReason;
-  onCancel: () => void;
-  clock: string;
-}) {
-  switch (status) {
-    case 'interested':
-      return (
-        <Notice
-          tone="primary"
-          icon={Hourglass}
-          title="Response received. Waiting for confirmation."
-          live="polite"
-          action={
-            <Button variant="link" onClick={onCancel} className="text-[14px]">
+  function renderOutcome() {
+    const o = offer!;
+    switch (status) {
+      case 'interested':
+        return (
+          <Hero tone="waiting" icon={HourglassMedium} eyebrow="Not a job yet" title="Response received. Waiting for confirmation." live>
+            <ol className="mt-1 space-y-2.5" aria-label="What happens next">
+              <li className="flex gap-2.5">
+                <Check size={20} weight="bold" className="mt-0.5 shrink-0 text-success" aria-hidden />
+                <span>
+                  You said you're available{o.respondedAt ? ` (${formatDayTime(o.respondedAt, clock)})` : ''}.
+                </span>
+              </li>
+              <li className="flex gap-2.5">
+                <HourglassMedium size={20} weight="bold" className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
+                <span>Arth picks one vendor for this job.</span>
+              </li>
+              <li className="flex gap-2.5">
+                <ArrowRight size={20} weight="bold" className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
+                <span>If it's you, it appears in My work. Either way, we'll tell you here and in Notifications.</span>
+              </li>
+            </ol>
+            <Button variant="link" onClick={() => setCancelOpen(true)} className="mt-3 text-[15px] text-destructive">
               Cancel availability
             </Button>
-          }
-        >
-          You said you're available{respondedAt ? ` (${formatDayTime(respondedAt, clock)})` : ''}. This is not a confirmed job yet. We'll tell you here and in
-          Notifications.
-        </Notice>
-      );
-    case 'selected':
-      return (
-        <Notice
-          tone="success"
-          icon={CalendarCheck}
-          title="Job confirmed"
-          live="polite"
-          action={
-            offerJobId && (
-              <Button asChild>
-                <Link to={`/work/${offerJobId}`}>View my work</Link>
-              </Button>
-            )
-          }
-        >
-          Arth confirmed this job for you. Full instructions are in My work.
-        </Notice>
-      );
-    case 'not_selected':
-      return (
-        <Notice tone="neutral" icon={UserSwitch} title="Assigned to another vendor" live="polite">
-          Thank you for responding. You don't need to do anything. New offers will appear under Offers.
-        </Notice>
-      );
-    case 'expired':
-      return (
-        <Notice tone="neutral" icon={ClockCountdown} title="This offer has expired" live="polite">
-          The time to respond has passed, so you can't respond any more. Check Offers for new work.
-        </Notice>
-      );
-    case 'withdrawn':
-      return (
-        <Notice tone="neutral" icon={XCircle} title="Offer cancelled" live="polite">
-          Arth cancelled this offer. It's no longer available. You don't need to do anything.
-        </Notice>
-      );
-    case 'declined':
-      return (
-        <Notice tone="neutral" icon={Prohibit} title="You said you're not available">
-          {reason === 'cancelled_availability' ? 'You cancelled your availability.' : 'Thanks for letting Arth know.'} This offer is closed for you.
-        </Notice>
-      );
-    default:
-      return null;
+          </Hero>
+        );
+      case 'selected':
+        return (
+          <Hero
+            tone="success"
+            icon={CalendarCheck}
+            eyebrow="Arth chose you"
+            title="Job confirmed"
+            live
+            actions={
+              o.jobId && (
+                <Button asChild size="lg" className="w-full sm:w-auto">
+                  <Link to={`/work/${o.jobId}`}>
+                    Go to job <ArrowRight size={18} aria-hidden />
+                  </Link>
+                </Button>
+              )
+            }
+          >
+            The full instructions and office details are now in My work. This page is just the record of the offer.
+          </Hero>
+        );
+      case 'not_selected':
+        return (
+          <Hero tone="neutral" icon={UserSwitch} eyebrow="Offer closed" title="Assigned to another vendor" live>
+            Thank you for answering. You don't need to do anything. New offers appear under Offers.
+          </Hero>
+        );
+      case 'expired':
+        return (
+          <Hero tone="neutral" icon={ClockCountdown} eyebrow="Offer closed" title="This offer has expired" live actions={<OpenOffersLink />}>
+            The time to answer has passed, so you can't respond any more.
+          </Hero>
+        );
+      case 'withdrawn':
+        return (
+          <Hero tone="neutral" icon={XCircle} eyebrow="Offer closed" title="Offer cancelled" live actions={<OpenOffersLink />}>
+            Arth cancelled this offer. It's no longer available. You don't need to do anything.
+          </Hero>
+        );
+      case 'declined':
+        return (
+          <Hero tone="neutral" icon={Prohibit} eyebrow="Offer closed" title="You said you're not available">
+            {o.declineReason === 'cancelled_availability' ? 'You cancelled your availability.' : 'Thanks for letting Arth know.'} This offer is closed for you.
+          </Hero>
+        );
+      default:
+        return null;
+    }
   }
+}
+
+function OpenOffersLink() {
+  return (
+    <Button asChild variant="secondary" className="w-full sm:w-auto">
+      <Link to="/offers">See open offers</Link>
+    </Button>
+  );
 }

@@ -29,23 +29,13 @@ import { Badge } from './ui/primitives';
 import { Button } from './ui/button';
 import type { CommandState } from './use-command';
 
-export function SampleTag({ className }: { className?: string }) {
-  return (
-    <span
-      className={cn('inline-flex items-center rounded border border-dashed border-[var(--border-strong)] px-1.5 text-[12px] font-medium leading-5 text-muted-foreground', className)}
-      title="Fictional sample value for this prototype"
-    >
-      Sample
-    </span>
-  );
-}
-
-export function Money({ amount, size = 'md', label }: { amount: number; size?: 'md' | 'lg'; label?: string }) {
+export function Money({ amount, size = 'md', label }: { amount: number; size?: 'md' | 'lg' | 'xl'; label?: string }) {
   return (
     <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-1">
       {label && <span className="text-label text-muted-foreground">{label}</span>}
-      <span className={cn('tabular font-semibold tracking-[-0.01em]', size === 'lg' ? 'text-[22px]' : 'text-[17px]')}>{formatINR(amount)}</span>
-      <SampleTag />
+      <span className={cn('tabular font-semibold tracking-[-0.01em]', size === 'xl' ? 'text-[28px] leading-none' : size === 'lg' ? 'text-[22px]' : 'text-[17px]')}>
+        {formatINR(amount)}
+      </span>
     </span>
   );
 }

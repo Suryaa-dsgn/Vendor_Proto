@@ -1,15 +1,31 @@
 import * as React from 'react';
-import { Link, Outlet, useParams } from 'react-router-dom';
-import { Briefcase, CaretDown, WarningCircle } from '@phosphor-icons/react';
+import { Link, Outlet, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import {
+  ArrowRight,
+  Briefcase,
+  Camera,
+  ChatCircleText,
+  CheckCircle,
+  ClockCounterClockwise,
+  HourglassMedium,
+  Package,
+  PersonSimpleWalk,
+  Play,
+  Prohibit,
+  type Icon,
+} from '@phosphor-icons/react';
 import { useStore, useWorld } from '@/app/store-context';
-import { groupJobs, nextAction, selectVendorProfile } from '@/domain/selectors';
+import { flaggedPages, groupJobs, nextAction, pagesLabel, selectVendorProfile, waitingSummary } from '@/domain/selectors';
+import { ISSUE_LABELS } from '@/domain/vendorService';
 import type { VendorJob } from '@/domain/types';
+import { formatDay, formatDayTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/primitives';
-import { EmptyState, SectionHeading } from '@/components/patterns';
+import { EmptyState, PhotoThumb } from '@/components/patterns';
+import { Eyebrow, Hero, Row, RowIcon, RowList, Segmented, type HeroTone } from '@/components/layout';
 import { DetailPlaceholder, PageTitle, SplitView } from '../shared/SplitView';
-import { JobCard } from './parts';
+import { DueText } from './parts';
 
 let firstLoadDone = false;
 
@@ -33,115 +49,295 @@ function greeting(clock: string) {
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 
-const PRIORITY_COPY: Partial<Record<VendorJob['status'], string>> = {
-  changes_requested: 'Upload clearer document photo',
-  confirmed: 'New job confirmed: start when ready',
-  ready_to_start: 'Start your confirmed job',
-  qc_approved: 'Hand over the original documents',
-  physical_handover_pending: 'Report how you sent the originals',
-};
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-function PriorityCard({ job }: { job: VendorJob }) {
-  const next = nextAction(job);
+/** What the vendor must do for this job, phrased action-first, plus where the button goes. */
+export function taskFor(job: VendorJob): { icon: Icon; tone: HeroTone; eyebrow: string; title: string; cta: string; to: string } {
+  const base = `/work/${job.id}`;
   const replied = job.issues.find((i) => i.status === 'response_received');
-  const title = replied ? 'Arth replied to your problem report' : (PRIORITY_COPY[job.status] ?? next.title);
-  const to = replied ? `/work/${job.id}/issues/${replied.id}` : next.cta && 'to' in next.cta ? next.cta.to : `/work/${job.id}`;
-  const label = replied ? 'Read reply' : job.status === 'changes_requested' ? 'Fix now' : next.cta?.label ?? 'Open job';
+  if (replied) {
+    return { icon: ChatCircleText, tone: 'action', eyebrow: 'Arth replied', title: `Read Arth's reply: ${ISSUE_LABELS[replied.code].toLowerCase()}`, cta: 'Read reply', to: `${base}/issues/${replied.id}` };
+  }
+  switch (job.status) {
+    case 'changes_requested': {
+      const pages = flaggedPages(job);
+      const which = pagesLabel(pages, job.evidenceVersions.at(-1)?.files.length ?? pages.length);
+      return { icon: Camera, tone: 'rework', eyebrow: 'Changes requested', title: `Retake ${which}`, cta: `Retake ${which}`, to: `${base}/evidence` };
+    }
+    case 'confirmed':
+    case 'ready_to_start':
+      return { icon: Play, tone: 'action', eyebrow: 'New job confirmed', title: 'Start work when you are ready', cta: 'View job and start', to: base };
+    case 'qc_approved':
+      return { icon: Package, tone: 'action', eyebrow: 'Photos approved', title: 'Hand over the original documents', cta: 'Hand over documents', to: `${base}/handover` };
+    case 'physical_handover_pending':
+      return { icon: Package, tone: 'action', eyebrow: 'Originals packed', title: 'Report how you sent the originals', cta: 'Report handover', to: `${base}/handover` };
+    default: {
+      const next = nextAction(job);
+      const photos = next.cta && 'to' in next.cta;
+      return {
+        icon: photos ? Camera : PersonSimpleWalk,
+        tone: 'action',
+        eyebrow: 'In progress',
+        title: next.title,
+        cta: photos ? 'Add photos' : 'Continue',
+        to: photos ? `${base}/evidence` : base,
+      };
+    }
+  }
+}
+
+function PriorityHero({ job, clock }: { job: VendorJob; clock: string }) {
+  const t = taskFor(job);
+  const latest = job.evidenceVersions.at(-1);
+  const rework = job.status === 'changes_requested' && !job.issues.some((i) => i.status === 'response_received');
+  const pages = rework ? flaggedPages(job) : [];
   return (
-    <section aria-label="Action needed" className="mb-7 rounded-card bg-foreground p-5 text-background shadow-raised">
-      <p className="flex items-center gap-2 text-label font-semibold uppercase tracking-wide text-background/70">
-        <WarningCircle size={18} weight="fill" className="text-[#f5c26b]" aria-hidden /> Action needed
+    <Hero
+      tone={t.tone}
+      icon={t.icon}
+      label="Your next task"
+      eyebrow={
+        <>
+          {t.eyebrow} · <span className="tabular">{job.ref}</span>
+        </>
+      }
+      title={cap(t.title)}
+      aside={
+        rework && latest ? (
+          <div className="flex items-center gap-3 rounded-[14px] bg-background/70 p-2.5">
+            <div className="flex shrink-0 gap-1.5">
+              {latest.files
+                .map((f, i) => ({ f, n: i + 1 }))
+                .filter(({ n }) => pages.includes(n))
+                .slice(0, 2)
+                .map(({ f }) => (
+                  <PhotoThumb key={f.id} file={{ ...f, label: undefined }} blurry className="h-[68px] w-[52px]" />
+                ))}
+            </div>
+            <p className="min-w-0 text-body">“{latest.review?.reason}”</p>
+          </div>
+        ) : undefined
+      }
+      actions={
+        <Button asChild size="lg" className="w-full sm:w-auto">
+          <Link to={t.to}>
+            {t.cta} <ArrowRight size={18} aria-hidden />
+          </Link>
+        </Button>
+      }
+    >
+      <p className="font-medium">{job.serviceLabel}</p>
+      <p className="text-muted-foreground">{job.officeLabel}</p>
+      <p className="mt-1">
+        <DueText iso={job.dueISO} clock={clock} />
       </p>
-      <p className="mt-2 text-[19px] font-semibold leading-snug tracking-[-0.01em]">{title}</p>
-      <p className="mt-1 text-body text-background/75">
-        {job.ref} · {job.serviceLabel}
-      </p>
-      {job.status === 'changes_requested' && !replied && <p className="mt-2 text-body text-background/90">“{next.explanation}”</p>}
-      <Button asChild size="lg" className="mt-4 w-full bg-background text-foreground hover:bg-background/90 sm:w-auto">
-        <Link to={to}>{label}</Link>
-      </Button>
-    </section>
+    </Hero>
   );
 }
 
-function Group({ title, jobs, clock, activeId, limit }: { title: string; jobs: VendorJob[]; clock: string; activeId?: string; limit?: number }) {
-  const [all, setAll] = React.useState(false);
-  if (jobs.length === 0) return null;
-  const shown = limit && !all ? jobs.slice(0, limit) : jobs;
-  const id = `grp-${title.replace(/\s+/g, '-').toLowerCase()}`;
+function rowIcon(job: VendorJob): { icon: Icon; tone: 'primary' | 'warning' | 'neutral' | 'success' } {
+  const t = taskFor(job);
+  return { icon: t.icon, tone: t.tone === 'rework' ? 'warning' : 'primary' };
+}
+
+function ActiveView({ jobs, waiting, clock, activeId, search, historyCount }: { jobs: VendorJob[]; waiting: VendorJob[]; clock: string; activeId?: string; search: string; historyCount: number }) {
+  const [first, ...rest] = jobs;
+
+  if (!first && waiting.length === 0) {
+    return historyCount > 0 ? (
+      <EmptyState
+        icon={Briefcase}
+        title="No active jobs"
+        body="New opportunities appear under Offers. Your finished jobs are in History."
+        action={
+          <Button asChild>
+            <Link to="/offers">View offers</Link>
+          </Button>
+        }
+      />
+    ) : (
+      <EmptyState
+        icon={Briefcase}
+        title="No assigned work yet"
+        body="New opportunities appear under Offers. Jobs show here only after Arth confirms them for you."
+        action={
+          <Button asChild>
+            <Link to="/offers">View offers</Link>
+          </Button>
+        }
+      />
+    );
+  }
+
   return (
-    <section className="mb-8" aria-labelledby={id}>
-      <SectionHeading id={id} count={jobs.length}>
-        {title}
-      </SectionHeading>
-      <ul className="space-y-3">
-        {shown.map((j) => (
-          <JobCard key={j.id} job={j} clock={clock} active={j.id === activeId} />
-        ))}
-      </ul>
-      {limit && jobs.length > limit && (
-        <button type="button" onClick={() => setAll((a) => !a)} aria-expanded={all} className="mt-2 flex h-11 items-center gap-1.5 text-[15px] font-semibold text-primary">
-          {all ? 'Show less' : `View all (${jobs.length})`}
-          <CaretDown size={16} className={cn(all && 'rotate-180')} aria-hidden />
-        </button>
+    <div className="space-y-7">
+      {first ? (
+        <>
+          {/* On desktop the selected job's hero is already in the detail pane: show a compact selected row instead of a second hero. */}
+          <div className={cn(first.id === activeId && 'lg:hidden')}>
+            <PriorityHero job={first} clock={clock} />
+          </div>
+          {first.id === activeId && (
+            <section aria-label="Your next task" className="hidden lg:block">
+              <Eyebrow>Your next task</Eyebrow>
+              <RowList>
+                <Row
+                  to={`/work/${first.id}${search}`}
+                  active
+                  leading={<RowIcon icon={rowIcon(first).icon} tone={rowIcon(first).tone} />}
+                  title={cap(taskFor(first).title)}
+                  meta={
+                    <>
+                      <span className="tabular">{first.ref}</span> · {first.serviceLabel} · <DueText iso={first.dueISO} clock={clock} short />
+                    </>
+                  }
+                />
+              </RowList>
+            </section>
+          )}
+        </>
+      ) : (
+        <Hero tone="waiting" icon={HourglassMedium} label="Your next task" title="Nothing to do right now" live>
+          Arth is working on the jobs you sent. We'll tell you here when you need to do something.
+        </Hero>
       )}
-    </section>
+
+      {rest.length > 0 && (
+        <section aria-labelledby="todo-h">
+          <Eyebrow id="todo-h" count={rest.length}>
+            Also to do
+          </Eyebrow>
+          <RowList label="Other jobs to work on">
+            {rest.map((j) => {
+              const t = taskFor(j);
+              const ic = rowIcon(j);
+              return (
+                <Row
+                  key={j.id}
+                  to={`/work/${j.id}${search}`}
+                  active={j.id === activeId}
+                  leading={<RowIcon icon={ic.icon} tone={ic.tone} />}
+                  title={cap(t.title)}
+                  meta={
+                    <>
+                      <span className="tabular">{j.ref}</span> · {j.serviceLabel} · <DueText iso={j.dueISO} clock={clock} short />
+                    </>
+                  }
+                />
+              );
+            })}
+          </RowList>
+        </section>
+      )}
+
+      {waiting.length > 0 && (
+        <section aria-labelledby="waiting-h">
+          <Eyebrow id="waiting-h" count={waiting.length}>
+            Waiting for Arth
+          </Eyebrow>
+          <p className="-mt-1 mb-2 text-label text-muted-foreground">Nothing for you to do. We'll tell you when Arth decides.</p>
+          <RowList quiet label="Jobs waiting for Arth">
+            {waiting.map((j) => {
+              const w = waitingSummary(j);
+              return (
+                <Row
+                  key={j.id}
+                  to={`/work/${j.id}${search}`}
+                  active={j.id === activeId}
+                  muted
+                  leading={<RowIcon icon={HourglassMedium} />}
+                  title={w.title}
+                  meta={
+                    <>
+                      <span className="tabular">{j.ref}</span> · {j.serviceLabel}
+                      {w.since && <> · sent {formatDayTime(w.since, clock)}</>}
+                    </>
+                  }
+                />
+              );
+            })}
+          </RowList>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function HistoryView({ jobs, clock, activeId, search }: { jobs: VendorJob[]; clock: string; activeId?: string; search: string }) {
+  if (jobs.length === 0) {
+    return <EmptyState icon={ClockCounterClockwise} title="No finished jobs yet" body="Jobs you complete will be listed here as a record." />;
+  }
+  return (
+    <RowList quiet label="Finished jobs">
+      {jobs.map((j) => {
+        const done = j.status === 'completed';
+        return (
+          <Row
+            key={j.id}
+            to={`/work/${j.id}${search}`}
+            active={j.id === activeId}
+            muted
+            leading={<RowIcon icon={done ? CheckCircle : Prohibit} tone={done ? 'success' : 'neutral'} />}
+            title={j.serviceLabel}
+            meta={
+              <>
+                <span className="tabular">{j.ref}</span> · {done ? `Completed ${formatDay(j.completedAt ?? j.confirmedAt, clock)}` : j.status === 'cancelled' ? 'Cancelled' : 'No longer assigned'}
+              </>
+            }
+            trailing={<span className="hidden text-label font-semibold text-primary xs:inline">View record</span>}
+          />
+        );
+      })}
+    </RowList>
   );
 }
 
 export function MyWorkList() {
   const { jobId } = useParams();
+  const [params] = useSearchParams();
+  const location = useLocation();
+  const view = params.get('view') === 'history' ? 'history' : 'active';
+  const search = view === 'history' ? '?view=history' : '';
   const loading = useInitialLoad();
   const clock = useWorld((w) => w.clock);
   const name = useWorld((w) => selectVendorProfile(w, w.activeVendorId)?.name ?? '');
   const g = useWorld((w) => groupJobs(w, w.activeVendorId));
-  const toWorkOn = g.attention.length + g.progress.length;
-  const total = toWorkOn + g.waiting.length + g.finished.length;
+  const todo = [...g.attention, ...g.progress];
 
   if (loading) {
     return (
       <div aria-busy="true" aria-label="Loading your work">
         <Skeleton className="mb-2 h-8 w-56" />
         <Skeleton className="mb-6 h-5 w-40" />
-        <Skeleton className="mb-6 h-40 w-full rounded-card" />
-        <Skeleton className="mb-3 h-36 w-full rounded-card" />
+        <Skeleton className="mb-6 h-48 w-full rounded-[20px]" />
         <Skeleton className="h-36 w-full rounded-card" />
       </div>
     );
   }
 
+  const summary =
+    todo.length === 0 && g.waiting.length === 0
+      ? 'No active jobs right now.'
+      : [todo.length ? `${todo.length} ${todo.length === 1 ? 'job needs' : 'jobs need'} you` : 'Nothing needs you now', g.waiting.length ? `${g.waiting.length} waiting for Arth` : null]
+          .filter(Boolean)
+          .join(' · ');
+
   return (
     <div>
-      <PageTitle
-        title={`${greeting(clock)}, ${name}`}
-        subtitle={
-          toWorkOn > 0
-            ? `You have ${toWorkOn} ${toWorkOn === 1 ? 'job' : 'jobs'} to work on`
-            : g.waiting.length > 0
-              ? 'Nothing to do right now. Arth is working on your submitted jobs.'
-              : 'No active jobs right now.'
-        }
-      />
-      {g.attention[0] && <PriorityCard job={g.attention[0]} />}
-
-      {total === 0 ? (
-        <EmptyState
-          icon={Briefcase}
-          title="No assigned work yet"
-          body="New opportunities will appear under Offers. Jobs show here only after Arth confirms them for you."
-          action={
-            <Button asChild>
-              <Link to="/offers">View offers</Link>
-            </Button>
-          }
+      <PageTitle title={`${greeting(clock)}, ${name}`} subtitle={<span className="font-medium text-foreground/80">{summary}</span>} />
+      <div className="mb-5">
+        <Segmented
+          label="Show"
+          items={[
+            { to: location.pathname, label: 'Active', active: view === 'active' },
+            { to: `${location.pathname}?view=history`, label: 'History', count: g.finished.length, active: view === 'history' },
+          ]}
         />
+      </div>
+      {view === 'active' ? (
+        <ActiveView jobs={todo} waiting={g.waiting} clock={clock} activeId={jobId} search={search} historyCount={g.finished.length} />
       ) : (
-        <>
-          <Group title="Needs attention" jobs={g.attention} clock={clock} activeId={jobId} />
-          <Group title="In progress" jobs={g.progress} clock={clock} activeId={jobId} />
-          <Group title="Waiting for Arth" jobs={g.waiting} clock={clock} activeId={jobId} />
-          <Group title="Finished" jobs={g.finished} clock={clock} activeId={jobId} limit={2} />
-        </>
+        <HistoryView jobs={g.finished} clock={clock} activeId={jobId} search={search} />
       )}
     </div>
   );
@@ -153,5 +349,11 @@ export function WorkLayout() {
 }
 
 export function WorkIndexPanel() {
-  return <DetailPlaceholder icon={<Briefcase size={32} weight="duotone" />} title="Select a job" body="Open a job to see what to do next, the office details and your steps." />;
+  return (
+    <DetailPlaceholder
+      icon={<Briefcase size={32} weight="duotone" />}
+      title="Select a job"
+      body="Your next task is on the left. Open any job to see what to do, the office details and your progress."
+    />
+  );
 }
