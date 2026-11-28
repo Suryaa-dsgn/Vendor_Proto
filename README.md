@@ -1,0 +1,101 @@
+# Arth Vendor Portal (prototype)
+
+A mobile-first, responsive **vendor-only** web app / PWA prototype. It simulates how a field vendor would receive offers, get confirmed for a job, do the office work, send document photos for Arth review, fix requested changes, and hand over the physical originals, entirely inside the app.
+
+> **Prototype only.** Fictional data, no real authentication, no network calls, no uploads, no payments, no Nucleus or WebPortal connection, no WhatsApp/SMS. Built from the handoff pack in `../arth_vendor_prototype/` (files `00` to `05`). Brand tokens are provisional: see [BRAND_REVIEW_NEEDED.md](BRAND_REVIEW_NEEDED.md).
+
+## Run it
+
+Requires Node 18+ (tested with Node 22).
+
+```powershell
+npm install
+npm run dev            # http://localhost:5180  (prototype controls included)
+```
+
+| Script | What it does |
+|---|---|
+| `npm run dev` | Dev server. The **Demo** chip opens the prototype controls. |
+| `npm run test` | Vitest: domain invariants, mock server, UI interaction tests (jsdom). |
+| `npm run typecheck` / `npm run lint` | TypeScript (strict) and ESLint. |
+| `npm run build` | Production build. **Prototype controls are excluded.** |
+| `npm run build:review` | Build that includes the controls (`/demo`), for product reviews. Serve with `npm run preview`. |
+| `npm run check` | typecheck + lint + test + build. |
+| `npm run screenshots -- http://localhost:5180` | With `npm run dev` running: writes the responsive screenshot set to `screenshots/` (320, 360, 390, 430, 768, 1280, 1440 px, plus a 200% zoom shot) and regenerates the PWA PNG icons. Uses your installed Edge or Chrome via `playwright-core`; nothing is downloaded. |
+
+## Demo walkthrough (about 3 minutes)
+
+1. Open `/work`. "Full demo" shows jobs at different stages, a priority **Action needed** card, a new offer and one waiting for assignment.
+2. **Offers → AV-2041 → I'm available.** The screen says *Response received. Waiting for confirmation.* No job exists yet.
+3. **Demo → Dispatch rounds → Close round and pick winner.** The offer turns into *Job confirmed*, and the job appears in My work.
+4. Open the job → **Start work** → **I visited the office** → **I collected the document** → **Add photos** (use *Use a sample photo* twice), tick the check, **Send for review**.
+5. **Demo → Request changes.** The vendor sees the exact reason. **Fix now** → *Start from these and replace the bad page* → remove page 2 → add a sample photo → **Send again**. Repeat to show a second rejection round if you want.
+6. **Demo → Approve photos.** Then **Hand over documents** → pack → *Courier collected* → **Report handover**. The status reads *Awaiting Arth confirmation*.
+7. **Demo → Confirm received by Arth → Close job.** Only now does the vendor see *Work completed*.
+
+Other scenarios (Demo → Scenario): fresh offer and empty work, two vendors interested (switch persona to see "Assigned to another vendor"), expiring and withdrawn offers (with a very long office name), job just confirmed, QC rework, blocker plus extra-fee approval, handover, no network, cancellation/reassignment.
+
+The Demo panel also has: an **Advance clock** control (the mock server clock is authoritative for expiry), **network online / flaky / offline** (flaky applies a request but loses the acknowledgement, to exercise idempotent retry), server delay, persona switch, issue replies, fee approval, and a synthetic event log.
+
+## What is where
+
+```
+src/
+  app/            routes, responsive shell (sidebar ≥1024px, top bar + bottom nav below), store context, env
+  design/         provisional CSS tokens (tokens.css)
+  components/     shadcn-style primitives (button, sheet, card, inputs) and product patterns (status badges, notices, thumbnails), useCommand
+  domain/         typed entities, state transitions, vendor commands, vendor-scoped selectors, evidence validation, expiry sweep
+  mock/           fictional fixtures, deterministic scenarios, async mock server adapter, store, in-memory photo previews,
+                  ops.ts (simulated Ops/system authority: DEMO ONLY)
+  features/       offers, jobs, evidence, issues, handover, notifications, account, auth (welcome)
+  demo/           prototype controls panel and drawer (NOT vendor UI)
+  tests/          unit + interaction tests
+public/           manifest, service worker (static shell only), icons (temporary monogram)
+scripts/          screenshots.mjs
+```
+
+**Fake data lives in** `src/mock/fixtures.ts` (vendors, offices, task packets, review reasons) and `src/mock/scenarios.ts` (scenes built by replaying real domain commands). Demo state is kept in `localStorage` under `arth-vendor-prototype:demo-state:v1`; **Reset sample data** in the Demo panel restores it. Photo previews are in-memory object URLs that are revoked on remove or replace and never persisted or uploaded.
+
+## Rules the prototype enforces (and tests)
+
+- **Vendor sees only their own offers and confirmed jobs.** Every selector and command takes the session vendor id. An unrelated job or offer id shows "not found" (E13). The vendor store never holds a customer, parent order, sibling item, margin or other vendor's identity.
+- **Interest ≠ assignment.** "I'm available" records interest. A job exists only after the simulated Ops closes the round.
+- **Single winner.** `closeRoundAndSelect` picks exactly one interested, eligible, under-capacity vendor by a deterministic rule (lowest active load, then highest trust score, then stable id; never response timing) and rejects a second close of the same round.
+- **Expired/withdrawn offers cannot be accepted.** Server-clock checks happen on every response, not only via the UI countdown.
+- **Idempotency.** Each vendor intent carries a request key that is reused across retries. Replays change nothing (no duplicate response, version, event or notification).
+- **Evidence never self-approves.** Submissions are versioned. Only `mock/ops.ts` (which rejects a vendor actor) can approve or reject, and a rejection needs a reason.
+- **Handover claim ≠ Arth receipt ≠ completion.** These are three separate states, each with its own wording.
+- **Revocation.** Cancel, reassign or "I can't continue" removes the instruction packet and blocks further vendor actions. Reassign opens a new round that excludes the previous vendor.
+- **Extra fees** are requested in-app and shown as *Needs Arth approval* until the simulated Ops decides, kept separate from the payout.
+- **No WhatsApp, phone or SMS** links or copy anywhere. Rendered vendor pages are scanned for this in tests.
+
+ESLint blocks vendor `features/`, `components/` and `domain/` from importing `mock/ops` or `demo/`.
+
+## Mapping to Nucleus concepts (and what does NOT exist there)
+
+The audits in the handoff describe Nucleus as having sequential one-vendor offers, `Service Vendor` eligibility, `dispatch.list_offers` / `dispatch.respond`, a generic Process Engine and a WebPortal `/vendor/offers` page. This prototype's model is a **design proposal**, not those APIs.
+
+| Prototype entity | Closest Nucleus concept | Status |
+|---|---|---|
+| `Vendor` | `Service Vendor` (+ User) | Exists. Trust score, capacity and areas here are invented. |
+| `DispatchRound` + per-recipient `VendorOffer` | `Arth Order Items.vendor` + `vendor_assignment_status`; `dispatch.list_offers` / `respond` | **Not implemented.** Nucleus has one vendor field per item. Multi-recipient rounds, expiry, an atomic single winner, versioned offers and idempotency keys do not exist. |
+| `TaskTemplate` / `SafeInstructionPacket` | Order item + Process Instance data | **Not implemented** as a curated, vendor-safe packet. Audit flags `list_orders(include_items=1)` sibling disclosure: P0. |
+| `VendorJob` (status machine 5B) | Process Instance (PI) stages | **Not mapped.** PI `assigned_to` is not linked from the vendor; mutation wrappers lack clear row-level vendor checks. |
+| `EvidenceSubmission` + `EvidenceReview` | PI document uploads | **Not implemented**: versioned vendor evidence, mandatory Ops QC, file access revocation. |
+| `Issue` (+ fee approval) | none | **Not implemented.** Expenses are resolved from the current vendor (audit risk). |
+| `Handover` (5D) | none | **Not implemented**: physical chain of custody, Arth receipt. |
+| `AppNotification` | none verified | **Not implemented** in-app vendor feed. Web Push is optional. |
+| Ops controls (`mock/ops.ts`) | Ops / Frappe desk | Simulation only. **Not an Ops UI design.** |
+
+Before engineering: backend-enforced vendor scoping on every read, upload, download and transition; a transactional single-winner assignment with deadline validation; vendor never a reviewer; an immutable offer snapshot and payee attribution; a release gate before dispatch and a QC gate before customer delivery; private file handling and retention. See `04_PROTOTYPE_ARCHITECTURE_AND_DATA.md` §7. **Do not connect this prototype to Nucleus endpoints.**
+
+## Known limits / not done
+
+- Brand tokens and logo are provisional (Figma not accessible).
+- Kannada is listed but disabled: it needs human translation.
+- Sign-in is a mock. There is no OTP, session security or KYC.
+- No payout ledger (deferred per spec). Each job shows only an "Agreed payout (sample)".
+- The service worker caches only the static app shell and is registered in production builds only. Offline submissions are not queued: the UI shows a clear error and an explicit retry.
+- Phone notifications: the Account page can request browser permission, but no push is ever sent. The in-app feed is the source of truth.
+- Screen-reader behaviour was checked via semantics and tests (labels, roles, focus return), not with a real screen reader.
+- Interaction tests run in jsdom. Responsive checks were done with screenshots and an overflow scan in a real browser.

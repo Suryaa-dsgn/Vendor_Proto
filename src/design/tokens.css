@@ -1,0 +1,25 @@
+/*
+ * PROVISIONAL design tokens (from 01_BRAND_AND_DESIGN_SYSTEM.md fallback palette).
+ * NOT extracted from the Arth Figma file, which was not inspectable.
+ * See BRAND_REVIEW_NEEDED.md before calling any of these "official".
+ */
+:root {
+  --background: #ffffff;
+  --foreground: #17212b;
+  --muted-foreground: #5b6b7f; /* darkened from #64748B for AA on --surface */
+  --surface: #f7f9fb;
+  --border: #e6eaee;
+  --border-strong: #cfd6dd;
+  --primary: #145c51; /* PROPOSED deep teal; replace with verified Arth anchor */
+  --primary-hover: #0f4a41;
+  --primary-foreground: #ffffff;
+  --primary-soft: #e9f5f1;
+  --ring: #145c51;
+  --success: #137a52;
+  --success-soft: #e8f5ee;
+  --warning: #9a6200;
+  --warning-soft: #fdf4e3;
+  --destructive: #b42318;
+  --destructive-soft: #fdecea;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}

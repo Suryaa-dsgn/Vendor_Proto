@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Temporary neutral monogram for the prototype. NOT the official Arth logo. -->
+  <rect width="512" height="512" rx="112" fill="#17212B"/>
+  <text x="256" y="338" text-anchor="middle" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="260" font-weight="700" fill="#FFFFFF">A</text>
+</svg>
