@@ -62,7 +62,7 @@ export function taskFor(job: VendorJob): { icon: Icon; tone: HeroTone; eyebrow: 
     case 'changes_requested': {
       const pages = flaggedPages(job);
       const which = pagesLabel(pages, job.evidenceVersions.at(-1)?.files.length ?? pages.length);
-      return { icon: Camera, tone: 'rework', eyebrow: 'Changes requested', title: `Retake ${which}`, cta: `Retake ${which}`, to: `${base}/evidence` };
+      return { icon: Camera, tone: 'rework', eyebrow: 'Changes requested', title: `Retake ${which}`, cta: `Retake ${which}`, to: `${base}/proof/add_proof` };
     }
     case 'confirmed':
     case 'ready_to_start':
@@ -73,14 +73,14 @@ export function taskFor(job: VendorJob): { icon: Icon; tone: HeroTone; eyebrow: 
       return { icon: Package, tone: 'action', eyebrow: 'Originals packed', title: 'Report how you sent the originals', cta: 'Report handover', to: `${base}/handover` };
     default: {
       const next = nextAction(job);
-      const photos = next.cta && 'to' in next.cta;
+      const link = next.cta && 'to' in next.cta ? next.cta : undefined;
       return {
-        icon: photos ? Camera : PersonSimpleWalk,
+        icon: link ? Camera : PersonSimpleWalk,
         tone: 'action',
         eyebrow: 'In progress',
         title: next.title,
-        cta: photos ? 'Add photos' : 'Continue',
-        to: photos ? `${base}/evidence` : base,
+        cta: link?.label ?? 'Continue',
+        to: link?.to ?? base,
       };
     }
   }

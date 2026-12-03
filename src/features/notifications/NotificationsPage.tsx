@@ -2,7 +2,9 @@ import { Link } from 'react-router-dom';
 import {
   Bell,
   BellSlash,
+  Camera,
   ChatCircleText,
+  ChatsCircle,
   CheckCircle,
   ClockCountdown,
   Hourglass,
@@ -35,6 +37,10 @@ const ICON: Record<NotificationKind, Icon> = {
   handover_confirmed: SealCheck,
   job_completed: CheckCircle,
   job_cancelled: XCircle,
+  proof_changes_requested: Camera,
+  proof_approved: SealCheck,
+  exception_decided: ChatCircleText,
+  arth_message: ChatsCircle,
 };
 
 export function NotificationsPage() {

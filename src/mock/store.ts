@@ -2,7 +2,27 @@ import type { World } from '@/domain/types';
 import { DEFAULT_SCENARIO, buildScenario } from './scenarios';
 import { clearAllPreviews } from './previews';
 
-const STORAGE_KEY = 'arth-vendor-prototype:demo-state:v1';
+const STORAGE_KEY = 'arth-vendor-prototype:demo-state:v3';
+const OLD_KEYS = ['arth-vendor-prototype:demo-state:v1', 'arth-vendor-prototype:demo-state:v2'];
+
+/**
+ * What may be written to localStorage. Real-device evidence keeps its verdict, distance and
+ * accuracy for the demo, but the raw coordinates are dropped: browser storage is not a safe
+ * place for a person's location. (Photos are never persisted: they are in-memory object URLs.)
+ */
+export function forStorage(w: World): World {
+  if (!w.jobs.some((j) => j.stepEvidence.some((e) => e.captureMode === 'device' && e.location.reading))) return w;
+  const copy = structuredClone(w);
+  for (const j of copy.jobs) {
+    for (const e of j.stepEvidence) {
+      if (e.captureMode === 'device' && e.location.reading) {
+        delete e.location.reading;
+        e.location.readingRedacted = true;
+      }
+    }
+  }
+  return copy;
+}
 
 /**
  * Tiny observable store holding the whole simulated world.
@@ -28,10 +48,11 @@ export class DemoStore {
   private load(): World | null {
     if (!this.persist || typeof localStorage === 'undefined') return null;
     try {
+      for (const k of OLD_KEYS) localStorage.removeItem(k);
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return null;
       const w = JSON.parse(raw) as World;
-      return w.schema === 1 ? w : null;
+      return w.schema === 3 ? w : null;
     } catch {
       return null;
     }
@@ -48,7 +69,7 @@ export class DemoStore {
     this.world = w;
     if (this.persist && typeof localStorage !== 'undefined') {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(w));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(forStorage(w)));
       } catch {
         /* storage full or blocked: demo continues in memory */
       }

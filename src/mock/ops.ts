@@ -7,7 +7,9 @@ import { addMinutes, draft, fail, jobEvent, logDemo, nextId, notify, ok } from '
 import { sweepExpiry } from '@/domain/clock';
 import { canJob, isActiveLoad, isTerminalJob } from '@/domain/transitions';
 import { ISSUE_LABELS } from '@/domain/vendorService';
-import type { Actor, NetworkMode, Result, TaskTemplate, VendorJob, WorkStep, World } from '@/domain/types';
+import { buildWorkflow, EXCEPTION_LABELS } from '@/domain/workflows';
+import { EXCEPTION_WAIVES } from '@/domain/verification';
+import type { Actor, CaptureSimulation, ExpectedLocation, NetworkMode, Result, TaskTemplate, VendorJob, World } from '@/domain/types';
 
 export const OPS: Actor = { role: 'ops' };
 const REVIEWER = 'Priya (Arth team)';
@@ -17,16 +19,6 @@ function guard(actor: Actor): Result<never> | null {
 }
 
 const vendorName = (w: World, id: string) => w.vendors.find((v) => v.id === id)?.name ?? id;
-
-export function buildSteps(): WorkStep[] {
-  return [
-    { id: 'visit_office', label: 'Visit office', hint: 'Go to the office counter during working hours.', kind: 'confirm' },
-    { id: 'collect_document', label: 'Collect document', hint: 'Get the certified copy from the counter.', kind: 'confirm' },
-    { id: 'add_proof', label: 'Add proof', hint: 'Take a clear photo of every page.', kind: 'evidence' },
-    { id: 'send_review', label: 'Send for Arth review', hint: 'Arth checks the photos before handover.', kind: 'review' },
-    { id: 'hand_over', label: 'Hand over original', hint: 'Send or drop the originals to Arth.', kind: 'handover' },
-  ];
-}
 
 export function createDispatchRound(
   w0: World,
@@ -110,15 +102,21 @@ export function closeRoundAndSelect(w0: World, actor: Actor, roundId: string): R
     officeLabel: t.officeLabel,
     broadArea: t.broadArea,
     status: 'confirmed',
-    steps: t.packet.requiresPhysicalHandover ? buildSteps() : buildSteps().filter((s) => s.id !== 'hand_over'),
+    workflowId: t.workflowId,
+    steps: buildWorkflow(t.workflowId, t.packet),
     approvedInstructionPacket: structuredClone(t.packet),
+    assignmentId: nextId(w, 'AS'),
+    stepEvidence: [],
+    stepExceptions: [],
     dueISO: t.deadlineISO,
     agreedPayoutINR: round.payoutINR,
     evidenceVersions: [],
     issues: [],
+    conversation: { assignmentId: '', messages: [] },
     eventLog: [],
     confirmedAt: w.clock,
   };
+  job.conversation.assignmentId = job.assignmentId;
   jobEvent(w, job, 'Arth confirmed this job for you');
   w.jobs.push(job);
   round.status = 'closed';
@@ -218,6 +216,9 @@ export function opsReviewEvidence(
     reviewer: REVIEWER,
     reviewedAt: w.clock,
   };
+  // Mirror the QC decision onto the canonical proof record. Earlier records are never touched.
+  const rec = job.stepEvidence.find((e) => e.id === latest.evidenceId);
+  if (rec) rec.review = { status: input.approve ? 'approved' : 'changes_requested', remarks: latest.review.reason, reviewer: REVIEWER, reviewedAt: w.clock };
   if (input.approve) {
     const needsHandover = job.approvedInstructionPacket?.requiresPhysicalHandover;
     if (needsHandover) {
@@ -238,6 +239,88 @@ export function opsReviewEvidence(
     notify(w, job.vendorId, 'changes_requested', 'Changes requested', `${job.ref}: ${latest.review.reason}`, `/work/${job.id}`);
   }
   logDemo(w, `${job.ref}: Ops ${input.approve ? 'approved' : 'rejected'} evidence v${latest.version}.`);
+  return ok(w, null);
+}
+
+/**
+ * Arth review of arrival/collection proof, for steps whose workflow sets arthApprovalRequired.
+ * Approving opens the next steps; requesting changes keeps the original record and asks for a new one.
+ */
+export function opsReviewStepEvidence(
+  w0: World,
+  actor: Actor,
+  input: { jobId: string; evidenceId: string; approve: boolean; remarks?: string },
+): Result<null> {
+  const g = guard(actor);
+  if (g) return g;
+  const w = draft(w0);
+  const job = opsJob(w, input.jobId);
+  const rec = job?.stepEvidence.find((e) => e.id === input.evidenceId);
+  if (!job || !rec) return fail('not_found', 'Proof not found.');
+  if (rec.stepId === 'add_proof') return fail('invalid_state', 'Use Approve photos / Request changes for document pages.');
+  if (rec.review.status !== 'pending') return fail('invalid_state', 'This proof is not waiting for review.');
+  if (!input.approve && !input.remarks?.trim()) return fail('validation', 'Requesting changes needs a clear reason for the vendor.');
+  const step = job.steps.find((s) => s.id === rec.stepId)!;
+  rec.review = { status: input.approve ? 'approved' : 'changes_requested', remarks: input.remarks?.trim() || undefined, reviewer: REVIEWER, reviewedAt: w.clock };
+  if (input.approve) {
+    step.doneAt = w.clock;
+    jobEvent(w, job, `Arth approved your proof for "${step.label}"`);
+    notify(w, job.vendorId, 'proof_approved', 'Proof approved', `${job.ref}: ${step.label}. You can continue.`, `/work/${job.id}`);
+  } else {
+    step.doneAt = undefined;
+    jobEvent(w, job, `Arth asked for new proof for "${step.label}": ${rec.review.remarks}`);
+    notify(w, job.vendorId, 'proof_changes_requested', 'New photo needed', `${job.ref}: ${rec.review.remarks}`, `/work/${job.id}/proof/${step.id}`);
+  }
+  logDemo(w, `${job.ref}: Ops ${input.approve ? 'approved' : 'requested changes on'} ${rec.stepId} proof v${rec.version}.`);
+  return ok(w, null);
+}
+
+/** Arth decides a vendor's step exception. Approval records what is waived; it never fakes proof. */
+export function opsDecideStepException(
+  w0: World,
+  actor: Actor,
+  input: { jobId: string; exceptionId: string; approve: boolean; note?: string; alternateLocation?: ExpectedLocation },
+): Result<null> {
+  const g = guard(actor);
+  if (g) return g;
+  const w = draft(w0);
+  const job = opsJob(w, input.jobId);
+  const ex = job?.stepExceptions.find((e) => e.id === input.exceptionId);
+  if (!job || !ex) return fail('not_found', 'Exception not found.');
+  if (ex.status !== 'requested') return fail('invalid_state', 'Already decided.');
+  if (isTerminalJob(job.status)) return fail('invalid_state', 'Job is closed.');
+  if (input.approve && ex.code === 'wrong_office' && !input.alternateLocation) return fail('validation', 'Approving a different office needs the alternate location.');
+  ex.status = input.approve ? 'approved' : 'declined';
+  ex.decidedAt = w.clock;
+  ex.decidedBy = REVIEWER;
+  if (input.approve) {
+    ex.waives = [...EXCEPTION_WAIVES[ex.code]];
+    if (ex.code === 'wrong_office') ex.alternateLocation = input.alternateLocation;
+  }
+  const text =
+    input.note?.trim() ||
+    (input.approve
+      ? ex.code === 'wrong_office'
+        ? `Approved. Go to ${input.alternateLocation!.label}. Your proof will be checked against that place.`
+        : ex.waives.includes('photo')
+          ? 'Approved. Skip the photo for this step. We still need your location.'
+          : 'Approved. Location is not needed for this step. We still need the photo.'
+      : 'Not approved. Please try again, or report a problem if you are stuck.');
+  ex.history.push({ at: w.clock, by: 'arth', text });
+  const step = job.steps.find((s) => s.id === ex.stepId)!;
+  jobEvent(w, job, `Arth ${input.approve ? 'approved' : 'declined'} your request on "${step.label}" (${EXCEPTION_LABELS[ex.code]})`);
+  notify(w, job.vendorId, 'exception_decided', input.approve ? 'Request approved' : 'Request not approved', `${job.ref}: ${step.label}. ${text}`, `/work/${job.id}`);
+  logDemo(w, `${job.ref}: Ops ${input.approve ? 'approved' : 'declined'} exception ${ex.ref} (${ex.code}).`);
+  return ok(w, null);
+}
+
+/** DEMO ONLY: labelled simulated camera and location. */
+export function setCaptureSimulation(w0: World, actor: Actor, patch: Partial<CaptureSimulation>): Result<null> {
+  const g = guard(actor);
+  if (g) return g;
+  const w = draft(w0);
+  w.simulation = { ...w.simulation, ...patch };
+  logDemo(w, `Capture simulation: ${w.simulation.enabled ? `on (camera ${w.simulation.camera}, location ${w.simulation.location})` : 'off (real device camera and location)'}.`);
   return ok(w, null);
 }
 
@@ -400,5 +483,77 @@ export function switchPersona(w0: World, actor: Actor, vendorId: string): Result
   const w = draft(w0);
   w.activeVendorId = vendorId;
   logDemo(w, `Persona switched to ${vendorName(w, vendorId)}.`);
+  return ok(w, null);
+}
+
+// ---- Job messages (simulated Arth Operations) ------------------------------------
+
+/** Team label only. Never a personal name with a phone number or email. */
+export const ARTH_TEAM = 'Arth Operations';
+
+/** Arth has read the conversation up to now ("Seen by Arth"). */
+export function opsMarkConversationRead(w0: World, actor: Actor, jobId: string): Result<null> {
+  const g = guard(actor);
+  if (g) return g;
+  const w = draft(w0);
+  const job = opsJob(w, jobId);
+  if (!job) return fail('not_found', 'Job not found.');
+  job.conversation.arthReadAt = w.clock;
+  return ok(w, null);
+}
+
+/** Arth sends a message. It notifies the vendor with a deep link to the conversation. It changes nothing else. */
+export function opsSendJobMessage(w0: World, actor: Actor, jobId: string, text: string): Result<null> {
+  const g = guard(actor);
+  if (g) return g;
+  const w = draft(w0);
+  const job = opsJob(w, jobId);
+  if (!job || isTerminalJob(job.status)) return fail('invalid_state', 'Conversation is closed.');
+  job.conversation.messages.push({ id: nextId(w, 'MSG'), from: 'arth', author: ARTH_TEAM, text, at: w.clock });
+  job.conversation.arthReadAt = w.clock;
+  const preview = text.length > 70 ? `${text.slice(0, 67)}...` : text;
+  notify(w, job.vendorId, 'arth_message', 'New message from Arth', `${job.ref}: ${preview}`, `/work/${job.id}/messages`);
+  logDemo(w, `${job.ref}: Ops sent a message.`);
+  return ok(w, null);
+}
+
+/**
+ * Canned Arth reply for the prototype. Replies always send the vendor back to the
+ * structured flow (proof step, problem report, fee request); they never approve anything.
+ */
+export function simulatedArthReply(job: VendorJob): string | null {
+  const last = job.conversation.messages.at(-1);
+  if (!last || last.from !== 'vendor') return null;
+  const t = last.text.toLowerCase();
+  switch (last.quickReply) {
+    case 'reached_office':
+      return 'Thanks. When you are at the entrance, take the arrival photo from the job page. That is what records your visit.';
+    case 'long_queue':
+      return 'Noted, thank you. Keep your place. Your due time stays the same unless we change it in the app.';
+    case 'running_late':
+      return "Thanks for telling us. If you can't finish by the due time, send Report a problem > Cannot finish on time so we can plan.";
+    case 'need_directions':
+      return "Directions are on the job page under Office details. If the office has moved, tap Can't take the photo? on the arrival step and we'll decide.";
+    case 'office_closed':
+      return 'Thanks. Please send Report a problem > Office closed so we can decide the next step. You keep the job meanwhile.';
+    case 'document_not_ready':
+      return 'Understood. Please send Report a problem > Document not found and add what the counter told you.';
+    case 'fee_asked':
+      return "Please don't pay yet. Send an Extra fee request from Report a problem with the amount. Only an approval in the app counts.";
+  }
+  if (/\b(fee|fees|pay|paid|payment|charge|money|rupees?)\b|₹/.test(t)) {
+    return "Please don't pay anything yet. Send an Extra fee request from Report a problem. Only an approval in the app counts.";
+  }
+  if (/\b(approve|approved|ok to skip|skip|is it fine|photo ok)\b/.test(t)) {
+    return "We can't approve photos or steps in chat. Your proof is checked in Arth review and the result shows on the job.";
+  }
+  return "Thanks, we've got your message. Someone from Arth Operations will reply here.";
+}
+
+export function setAutoReply(w0: World, actor: Actor, on: boolean): Result<null> {
+  const g = guard(actor);
+  if (g) return g;
+  const w = draft(w0);
+  w.autoReply = on;
   return ok(w, null);
 }

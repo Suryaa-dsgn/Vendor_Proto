@@ -6,12 +6,14 @@ import {
   Buildings,
   Camera,
   ChatCircleText,
+  ChatsCircle,
   CheckCircle,
   ClockCounterClockwise,
   FileText,
   HourglassMedium,
   Images,
   Info,
+  MapPin,
   Lifebuoy,
   ListChecks,
   Package,
@@ -24,7 +26,9 @@ import {
   WarningCircle,
 } from '@phosphor-icons/react';
 import { useApi, useWorld } from '@/app/store-context';
-import { flaggedPages, hasOpenBlocker, journey, nextAction, pagesLabel, selectJob } from '@/domain/selectors';
+import { flaggedPages, hasOpenBlocker, journey, nextAction, pagesLabel, proofCta, selectJob } from '@/domain/selectors';
+import { approvedExceptions, currentFieldStep, effectiveVerification, latestEvidence, openException, stepPhase } from '@/domain/verification';
+import { EXCEPTION_LABELS } from '@/domain/workflows';
 import { ISSUE_LABELS } from '@/domain/vendorService';
 import type { EvidenceSubmission, IssueStatus, StepId, VendorJob } from '@/domain/types';
 import { formatDayTime, formatINR } from '@/lib/format';
@@ -36,6 +40,11 @@ import { CommandErrorNotice, DetailHeader, EmptyState, Notice, PhotoThumb } from
 import { Disclosure, DisclosureGroup, Hero, InfoList, StageList } from '@/components/layout';
 import { useCommand } from '@/components/use-command';
 import { DueText, Timeline } from './parts';
+import { ProofHistory, ProofSummary } from '../proof/ProofHistory';
+import { ExceptionSheet } from '../proof/StepProofPage';
+import { ContactActions, JobHelpSheet } from '../communication/ContactArth';
+import { unreadCount } from '@/domain/messaging';
+import { t } from '@/lib/strings';
 
 export const ISSUE_STATUS_LABEL: Record<IssueStatus, { label: string; tone: 'neutral' | 'primary' | 'success' | 'warning' }> = {
   sent: { label: 'Sent', tone: 'neutral' },
@@ -142,6 +151,8 @@ export function JobDetailPage() {
   const [startOpen, setStartOpen] = React.useState(false);
   const [releaseOpen, setReleaseOpen] = React.useState(false);
   const [releaseReason, setReleaseReason] = React.useState('Unwell');
+  const [exOpen, setExOpen] = React.useState(false);
+  const [help, setHelp] = React.useState<{ open: boolean; view: 'menu' | 'call' }>({ open: false, view: 'menu' });
   const lastStep = React.useRef<StepId | null>(null);
 
   React.useEffect(() => {
@@ -164,7 +175,10 @@ export function JobDetailPage() {
   const stages = journey(job);
   const stageNo = stages.findIndex((s) => s.state === 'current') + 1;
   const needsHandover = packet.requiresPhysicalHandover;
-  const officeFirst = job.status === 'confirmed' || job.status === 'ready_to_start' || (job.status === 'in_progress' && !!nextConfirm);
+  const field = currentFieldStep(job);
+  const officeFirst = job.status === 'confirmed' || job.status === 'ready_to_start' || (job.status === 'in_progress' && !!field);
+  const proofOf = (stepId?: StepId) => (stepId ? latestEvidence(job, stepId) : undefined);
+  const unread = unreadCount(job);
 
   async function doStart() {
     const r = await start.run(job!.id);
@@ -176,7 +190,7 @@ export function JobDetailPage() {
   async function doStep(id: StepId) {
     lastStep.current = id;
     const r = await step.run(job!.id, id);
-    if (r.ok) toast.success(id === 'visit_office' ? 'Office visit recorded' : 'Document marked as collected');
+    if (r.ok) toast.success('Step marked as done');
   }
   async function doRelease() {
     const r = await release.run(job!.id, releaseReason);
@@ -210,44 +224,103 @@ export function JobDetailPage() {
           </Hero>
         );
       case 'in_progress':
-        if (nextConfirm) {
-          const visit = nextConfirm.id === 'visit_office';
+        if (field) {
+          const phase = stepPhase(job!, field);
+          const eff = effectiveVerification(job!, field)!;
+          const ex = openException(job!, field.id);
+          const approved = approvedExceptions(job!, field.id);
+          const last = latestEvidence(job!, field.id);
+          const place = eff.v.location.expected;
+          const cta = proofCta(field.id, eff.v.photo.required);
+          const camLink = (
+            <Button asChild size="lg" className="w-full sm:w-auto" variant={phase === 'blocked' ? 'secondary' : 'primary'}>
+              <Link to={`/work/${job!.id}/proof/${field.id}`}>
+                {eff.v.photo.required ? <Camera size={20} aria-hidden /> : <MapPin size={20} aria-hidden />} {phase === 'blocked' ? 'Try the camera again' : cta}
+              </Link>
+            </Button>
+          );
+          if (phase === 'blocked' && ex) {
+            return (
+              <Hero tone="waiting" icon={HourglassMedium} titleId="hero-h" eyebrow="Waiting for Arth" title={field.label} live actions={camLink}>
+                <p>
+                  You told Arth: <strong>{EXCEPTION_LABELS[ex.code]}</strong>. Arth will reply here. Nothing is skipped until Arth decides.
+                </p>
+                <p className="mt-2 text-muted-foreground">If the problem is solved, you can still take the proof now.</p>
+              </Hero>
+            );
+          }
+          return (
+            <Hero
+              tone={phase === 'changes_requested' ? 'rework' : 'action'}
+              icon={eff.v.photo.required ? Camera : MapPin}
+              titleId="hero-h"
+              eyebrow={phase === 'changes_requested' ? 'Arth asked for a new photo' : `Step ${stageNo} of ${stages.length}`}
+              title={phase === 'changes_requested' ? `Retake: ${field.label.toLowerCase()}` : field.label}
+              live={phase === 'changes_requested'}
+              aside={
+                <div className="rounded-[14px] bg-background/80 p-3.5 text-body">
+                  {phase === 'changes_requested' && last?.review.remarks && <p className="mb-2 text-[17px] font-medium">“{last.review.remarks}”</p>}
+                  <p className="font-semibold">{place?.label ?? packet.officeName}</p>
+                  <p className="text-muted-foreground">
+                    {packet.counter} · {packet.officeHours}
+                  </p>
+                  {place && place.directions.length > 0 && (
+                    <details className="mt-1">
+                      <summary className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 font-semibold text-primary">
+                        <MapPin size={16} aria-hidden /> Directions
+                      </summary>
+                      <ol className="list-decimal space-y-1 pl-5">
+                        {place.directions.map((d) => (
+                          <li key={d}>{d}</li>
+                        ))}
+                      </ol>
+                    </details>
+                  )}
+                </div>
+              }
+              actions={
+                <>
+                  {camLink}
+                  {field.exceptionReasons.length > 0 && (
+                    <Button variant="ghost" size="lg" className="w-full text-muted-foreground sm:w-auto" onClick={() => setExOpen(true)}>
+                      Can't take the photo?
+                    </Button>
+                  )}
+                </>
+              }
+            >
+              <p>{field.instructions.join(' ')}</p>
+              {approved.length > 0 && (
+                <p className="mt-2 font-medium">
+                  Arth approved: {approved.map((a) => EXCEPTION_LABELS[a.code].toLowerCase()).join(', ')}.{' '}
+                  {!eff.v.photo.required ? 'Only your location is needed.' : !eff.v.location.required ? 'Only the photo is needed.' : `Go to ${place?.label}.`}
+                </p>
+              )}
+              <p className="mt-2 text-muted-foreground">
+                {eff.v.photo.required && eff.v.location.required ? 'Your location is recorded with the photo. ' : ''}
+                <DueText iso={job!.dueISO} clock={clock} />.
+              </p>
+            </Hero>
+          );
+        }
+        if (nextConfirm && !nextConfirm.verification) {
           return (
             <Hero
               tone="action"
               icon={PersonSimpleWalk}
               titleId="hero-h"
               eyebrow={`Step ${stageNo} of ${stages.length}`}
-              title={visit ? 'Visit the office' : 'Collect the document'}
-              aside={
-                <div className="rounded-[14px] bg-background/80 p-3.5 text-body">
-                  {visit ? (
-                    <>
-                      <p className="font-semibold">{packet.officeName}</p>
-                      <p className="text-muted-foreground">{packet.counter}</p>
-                      <p className="text-muted-foreground">{packet.officeHours}</p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-label text-muted-foreground">Ask for</p>
-                      <p className="font-semibold">{packet.whatToCollect}</p>
-                    </>
-                  )}
-                </div>
-              }
+              title={nextConfirm.label}
               actions={
                 <>
                   <CommandErrorNotice state={step.state} onRetry={() => lastStep.current && doStep(lastStep.current)} className="w-full" />
                   <Button size="lg" className="w-full sm:w-auto" onClick={() => doStep(nextConfirm.id)} loading={step.pending}>
-                    {visit ? 'I visited the office' : 'I collected the document'}
+                    Mark as done
                   </Button>
                 </>
               }
             >
-              <p>
-                {visit ? 'Go to the counter below. Tap the button when you are there.' : 'Get the certified copy at the counter, then mark it as collected.'}{' '}
-                <DueText iso={job!.dueISO} clock={clock} />.
-              </p>
+              <p>{nextConfirm.hint}</p>
             </Hero>
           );
         }
@@ -260,8 +333,8 @@ export function JobDetailPage() {
             title="Add photos of the document"
             actions={
               <Button asChild size="lg" className="w-full sm:w-auto">
-                <Link to={`/work/${job!.id}/evidence`}>
-                  Add photos <ArrowRight size={18} aria-hidden />
+                <Link to={`/work/${job!.id}/proof/add_proof`}>
+                  <Camera size={20} aria-hidden /> Add photos
                 </Link>
               </Button>
             }
@@ -296,7 +369,7 @@ export function JobDetailPage() {
             }
             actions={
               <Button asChild size="lg" className="w-full sm:w-auto">
-                <Link to={`/work/${job!.id}/evidence`}>
+                <Link to={`/work/${job!.id}/proof/add_proof`}>
                   Retake {which} <ArrowRight size={18} aria-hidden />
                 </Link>
               </Button>
@@ -403,23 +476,16 @@ export function JobDetailPage() {
       <JobHeader
         job={job}
         right={
-          !completed && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="shrink-0 text-muted-foreground"
-              aria-label="Need help? Open Help and problems"
-              onClick={() => {
-                const d = document.getElementById('help') as HTMLDetailsElement | null;
-                if (!d) return;
-                d.open = true;
-                d.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                d.querySelector('summary')?.focus({ preventScroll: true });
-              }}
-            >
-              <Lifebuoy size={18} aria-hidden /> Help
-            </Button>
-          )
+          <Button
+            variant="ghost"
+            size="sm"
+            className="relative shrink-0 text-muted-foreground"
+            aria-label={unread ? `Help: ${unread} new ${unread === 1 ? 'message' : 'messages'} from Arth` : completed ? 'Help: messages and calling Arth' : 'Help: message Arth, call Arth or report a problem'}
+            onClick={() => setHelp({ open: true, view: 'menu' })}
+          >
+            <Lifebuoy size={18} aria-hidden /> {t('comm.help')}
+            {unread > 0 && <span className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-primary ring-2 ring-background" aria-hidden data-testid="help-unread" />}
+          </Button>
         }
       />
 
@@ -438,6 +504,21 @@ export function JobDetailPage() {
           }
         >
           About: {ISSUE_LABELS[replied.code]}
+        </Notice>
+      )}
+      {unread > 0 && (
+        <Notice
+          tone="primary"
+          icon={ChatsCircle}
+          title={t('comm.newTitle')}
+          className="mt-4"
+          action={
+            <Button asChild size="sm" variant="secondary">
+              <Link to={`/work/${job.id}/messages`}>{t('comm.open')}</Link>
+            </Button>
+          }
+        >
+          {job.conversation.messages.filter((m) => m.from === 'arth').at(-1)?.text}
         </Notice>
       )}
       {blocker && !replied && (
@@ -461,7 +542,7 @@ export function JobDetailPage() {
           <h2 id="progress-h" className="mb-3 text-[15px] font-semibold">
             Your progress
           </h2>
-          <StageList stages={stages} format={fmt} />
+          <StageList stages={stages} format={fmt} renderDetail={(st) => proofOf(st.proofStepId) && <ProofSummary job={job} record={proofOf(st.proofStepId)!} clock={clock} compact />} />
         </section>
       )}
 
@@ -476,6 +557,16 @@ export function JobDetailPage() {
               { label: 'Office hours', value: packet.officeHours },
             ]}
           />
+          {packet.officeLocation.directions.length > 0 && (
+            <div className="mt-4">
+              <p className="text-label text-muted-foreground">How to get there</p>
+              <ol className="mt-1 list-decimal space-y-1 pl-5 text-body">
+                {packet.officeLocation.directions.map((d) => (
+                  <li key={d}>{d}</li>
+                ))}
+              </ol>
+            </div>
+          )}
         </Disclosure>
 
         <Disclosure icon={FileText} title="What to collect and references" meta={packet.whatToCollect}>
@@ -495,31 +586,15 @@ export function JobDetailPage() {
           <p className="mt-3 text-label text-muted-foreground">{packet.usageNote}</p>
         </Disclosure>
 
-        {job.evidenceVersions.length > 0 && (
+        {(job.stepEvidence.length > 0 || job.stepExceptions.length > 0) && (
           <Disclosure
             icon={Images}
-            title="Photos sent to Arth"
-            meta={`${job.evidenceVersions.length} ${job.evidenceVersions.length === 1 ? 'version' : 'versions'} · latest ${
-              latest?.review ? (latest.review.decision === 'approved' ? 'approved' : 'changes requested') : 'waiting for review'
+            title="Proof history"
+            meta={`${job.stepEvidence.length} ${job.stepEvidence.length === 1 ? 'record' : 'records'}${
+              latest ? ` · latest photos ${latest.review ? (latest.review.decision === 'approved' ? 'approved' : 'changes requested') : 'waiting for review'}` : ''
             }`}
           >
-            <ul className="space-y-5">
-              {[...job.evidenceVersions].reverse().map((v) => (
-                <li key={v.version}>
-                  <div className="mb-2 flex flex-wrap items-center gap-2 text-label">
-                    <span className="font-semibold">Version {v.version}</span>
-                    <span className="text-muted-foreground">sent {fmt(v.submittedAt)}</span>
-                    {v.review ? (
-                      <Badge tone={v.review.decision === 'approved' ? 'success' : 'warning'}>{v.review.decision === 'approved' ? 'Approved' : 'Changes requested'}</Badge>
-                    ) : (
-                      <Badge>Waiting for review</Badge>
-                    )}
-                  </div>
-                  <VersionThumbs version={v} flagged={v.review?.decision === 'rejected_with_reason' && v === latest ? flaggedPages(job) : []} />
-                  {v.review?.reason && <p className="mt-2 text-body">“{v.review.reason}”</p>}
-                </li>
-              ))}
-            </ul>
+            <ProofHistory job={job} clock={clock} />
           </Disclosure>
         )}
 
@@ -541,7 +616,7 @@ export function JobDetailPage() {
 
         {completed && (
           <Disclosure icon={ListChecks} title="All steps" meta={`${stages.filter((s) => s.state === 'done').length} steps done`}>
-            <StageList stages={stages} format={fmt} collapsible={false} />
+            <StageList stages={stages} format={fmt} collapsible={false} renderDetail={(st) => proofOf(st.proofStepId) && <ProofSummary job={job} record={proofOf(st.proofStepId)!} clock={clock} compact />} />
           </Disclosure>
         )}
 
@@ -553,19 +628,11 @@ export function JobDetailPage() {
           id="help"
           icon={Lifebuoy}
           title={completed ? 'Help' : 'Help and problems'}
-          meta={job.issues.length ? `${job.issues.length} reported` : completed ? 'Questions about this job' : 'Office closed, document missing, extra fee'}
+          meta={job.issues.length ? `${job.issues.length} reported · message or call Arth` : completed ? 'Messages and questions about this job' : 'Message Arth, call Arth, report a problem'}
           defaultOpen={!!blocker || !!replied}
         >
-          {completed ? (
-            <p className="text-body text-muted-foreground">This job is finished. For questions, use Help in Account.</p>
-          ) : (
-            <>
-              <p className="text-body text-muted-foreground">Tell Arth here. You don't need to call.</p>
-              <Button asChild variant="secondary" className="mt-3 w-full sm:w-auto">
-                <Link to={`/work/${job.id}/issue/new`}>Report a problem</Link>
-              </Button>
-            </>
-          )}
+          <ContactActions job={job} onCall={() => setHelp({ open: true, view: 'call' })} />
+          <p className="mt-2 text-label text-muted-foreground">{t('comm.onlyArth')}</p>
           {job.issues.length > 0 && (
             <ul className="mt-4 divide-y divide-border border-t border-border">
               {job.issues.map((i) => (
@@ -592,6 +659,9 @@ export function JobDetailPage() {
           )}
         </Disclosure>
       </DisclosureGroup>
+
+      {field && <ExceptionSheet job={job} step={field} open={exOpen} onOpenChange={setExOpen} />}
+      <JobHelpSheet job={job} open={help.open} initialView={help.view} onOpenChange={(o) => setHelp((h) => ({ ...h, open: o }))} />
 
       <Sheet open={startOpen} onOpenChange={setStartOpen}>
         <SheetContent title="Start work?" description="Arth will see that you have started this job.">

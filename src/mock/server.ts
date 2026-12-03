@@ -9,7 +9,7 @@
 import * as svc from '@/domain/vendorService';
 import { addMinutes, draft } from '@/domain/core';
 import { sweepExpiry } from '@/domain/clock';
-import type { DeclineReason, EvidenceFileMeta, IssueCode, Result, StepId, World } from '@/domain/types';
+import type { DeclineReason, EvidenceFileMeta, ExceptionCode, IssueCode, ProofCapture, QuickReplyCode, Result, StepId, World } from '@/domain/types';
 import type { DemoStore } from './store';
 
 export class NetworkError extends Error {
@@ -63,12 +63,16 @@ export function createVendorApi(store: DemoStore) {
     startJob: (requestId: string, jobId: string) => exec((w, v) => svc.startJob(w, { jobId, vendorId: v, requestId })),
     markStep: (requestId: string, jobId: string, stepId: StepId) =>
       exec((w, v) => svc.markStep(w, { jobId, vendorId: v, stepId, requestId })),
-    submitEvidence: (requestId: string, jobId: string, files: EvidenceFileMeta[], acknowledged: boolean) =>
-      exec((w, v) => svc.submitEvidence(w, { jobId, vendorId: v, files, acknowledged, requestId })),
+    submitEvidence: (requestId: string, jobId: string, files: EvidenceFileMeta[], acknowledged: boolean, capture: Omit<ProofCapture, 'photos'>) =>
+      exec((w, v) => svc.submitEvidence(w, { jobId, vendorId: v, files, acknowledged, capture, requestId })),
+    submitStepProof: (requestId: string, jobId: string, stepId: StepId, capture: ProofCapture) =>
+      exec((w, v) => svc.submitStepProof(w, { jobId, vendorId: v, stepId, capture, requestId })),
+    requestStepException: (requestId: string, jobId: string, stepId: StepId, code: ExceptionCode, note: string) =>
+      exec((w, v) => svc.requestStepException(w, { jobId, vendorId: v, stepId, code, note, requestId })),
     raiseIssue: (
       requestId: string,
       jobId: string,
-      input: { code: IssueCode; note: string; feeAmountINR?: number; photo?: EvidenceFileMeta },
+      input: { code: IssueCode; note: string; feeAmountINR?: number; photo?: EvidenceFileMeta; stepId?: StepId },
     ) => exec((w, v) => svc.raiseIssue(w, { jobId, vendorId: v, requestId, ...input })),
     replyToIssue: (requestId: string, jobId: string, issueId: string, text: string) =>
       exec((w, v) => svc.replyToIssue(w, { jobId, vendorId: v, issueId, text, requestId })),
@@ -76,10 +80,13 @@ export function createVendorApi(store: DemoStore) {
     reportPhysicalHandover: (
       requestId: string,
       jobId: string,
-      input: { method: 'courier' | 'dropoff'; courierRef?: string; receiptPhoto?: EvidenceFileMeta },
+      input: { method: 'courier' | 'dropoff'; courierRef?: string; capture: ProofCapture },
     ) => exec((w, v) => svc.reportPhysicalHandover(w, { jobId, vendorId: v, requestId, ...input })),
     cantContinue: (requestId: string, jobId: string, reason: string) =>
       exec((w, v) => svc.cantContinue(w, { jobId, vendorId: v, reason, requestId })),
+    sendJobMessage: (requestId: string, jobId: string, text: string, quickReply?: QuickReplyCode) =>
+      exec((w, v) => svc.sendJobMessage(w, { jobId, vendorId: v, text, quickReply, requestId })),
+    markConversationRead: (jobId: string) => exec((w, v) => svc.markConversationRead(w, v, jobId), { silent: true }),
     markNotificationRead: (id: string) => exec((w, v) => svc.markNotificationRead(w, v, id), { silent: true }),
     markAllNotificationsRead: () => exec((w, v) => svc.markAllNotificationsRead(w, v), { silent: true }),
   };

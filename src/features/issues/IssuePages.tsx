@@ -1,19 +1,19 @@
 import * as React from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Camera, CheckCircle, Info, PaperPlaneRight, Trash, WarningCircle } from '@phosphor-icons/react';
 import { useApi, useWorld } from '@/app/store-context';
-import { validateEvidenceFile } from '@/domain/evidence';
 import { ISSUE_LABELS } from '@/domain/vendorService';
-import type { EvidenceFileMeta, IssueCode, IssueStatus } from '@/domain/types';
+import type { EvidenceFileMeta, IssueCode, IssueStatus, StepId } from '@/domain/types';
 import { formatDayTime, formatINR } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { registerFile, revokeFile } from '@/mock/previews';
+import { revokeFile } from '@/mock/previews';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, Input, Label, Textarea } from '@/components/ui/primitives';
 import { CommandErrorNotice, DetailHeader, EmptyState, Notice, PhotoThumb } from '@/components/patterns';
 import { useCommand } from '@/components/use-command';
 import { ISSUE_STATUS_LABEL, JobNotFound, useOwnJob } from '../jobs/JobDetailPage';
+import { FieldCapture, PROBLEM_PHOTO } from '../proof/FieldCapture';
 
 const CODES: IssueCode[] = ['office_closed', 'document_not_found', 'need_more_information', 'extra_fee_requested', 'cannot_finish_on_time', 'other'];
 
@@ -25,12 +25,15 @@ export function NewIssuePage() {
   const navigate = useNavigate();
   const key = job?.id ?? '';
   const saved = DRAFTS.get(key);
-  const [code, setCode] = React.useState<IssueCode | null>(saved?.code ?? null);
+  const [params] = useSearchParams();
+  // ?code= preselects the problem type (e.g. from a message about an extra fee).
+  const linked = params.get('code') as IssueCode | null;
+  const [code, setCode] = React.useState<IssueCode | null>(saved?.code ?? (linked && CODES.includes(linked) ? linked : null));
   const [note, setNote] = React.useState(saved?.note ?? '');
   const [fee, setFee] = React.useState(saved?.fee ?? '');
   const [photo, setPhoto] = React.useState<EvidenceFileMeta | undefined>();
   const [error, setError] = React.useState<string | null>(null);
-  const photoRef = React.useRef<HTMLInputElement>(null);
+  const [cameraOpen, setCameraOpen] = React.useState(false);
   const cmd = useCommand(api.raiseIssue);
 
   React.useEffect(() => {
@@ -39,6 +42,8 @@ export function NewIssuePage() {
 
   if (!job || !job.approvedInstructionPacket) return <JobNotFound />;
   const back = `/work/${job.id}`;
+  const stepParam = params.get('step') as StepId | null;
+  const fromStep = stepParam ? job.steps.find((s) => s.id === stepParam) : undefined;
   if (['completed'].includes(job.status)) {
     return (
       <div>
@@ -54,7 +59,7 @@ export function NewIssuePage() {
     if (code === 'extra_fee_requested' && !(amount > 0)) return setError('Enter the fee amount the office asked for.');
     if (code === 'other' && !note.trim()) return setError('Add a short note so Arth understands.');
     setError(null);
-    const r = await cmd.run(job!.id, { code, note, feeAmountINR: code === 'extra_fee_requested' ? amount : undefined, photo });
+    const r = await cmd.run(job!.id, { code, note, feeAmountINR: code === 'extra_fee_requested' ? amount : undefined, photo, stepId: fromStep?.id });
     if (r.ok) {
       DRAFTS.delete(key);
       toast.success('Sent to Arth', { description: 'Arth will reply here. You still own this job.' });
@@ -65,6 +70,7 @@ export function NewIssuePage() {
   return (
     <div>
       <DetailHeader title="Report a problem" eyebrow={`${job.ref} · ${job.serviceLabel}`} backTo={back} backLabel="Back to job" />
+      {fromStep && <p className="mb-3 px-1 text-body text-muted-foreground">About the step: <span className="font-semibold text-foreground">{fromStep.label}</span></p>}
       <Card>
         <fieldset>
           <legend className="mb-3 text-[16px] font-semibold">What happened?</legend>
@@ -103,33 +109,16 @@ export function NewIssuePage() {
           {photo ? (
             <div className="flex items-center gap-3 rounded-[12px] border border-border p-2">
               <PhotoThumb file={photo} className="h-[64px] w-[48px]" />
-              <span className="min-w-0 flex-1 truncate text-body">{photo.name}</span>
+              <span className="min-w-0 flex-1 truncate text-body">Photo added</span>
               <button type="button" className="inline-flex h-11 w-11 items-center justify-center rounded-full text-destructive hover:bg-destructive-soft" aria-label="Remove photo" onClick={() => { revokeFile(photo.id); setPhoto(undefined); }}>
                 <Trash size={18} />
               </button>
             </div>
           ) : (
-            <Button variant="secondary" onClick={() => photoRef.current?.click()}>
-              <Camera size={18} aria-hidden /> Add a photo (optional)
+            <Button variant="secondary" onClick={() => setCameraOpen(true)}>
+              <Camera size={18} aria-hidden /> Take a photo (optional)
             </Button>
           )}
-          <input
-            ref={photoRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="sr-only"
-            tabIndex={-1}
-            aria-label="Add a photo of the problem"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (!f) return;
-              const err = validateEvidenceFile({ name: f.name, type: f.type, sizeBytes: f.size });
-              if (err) return setError(err);
-              setPhoto(registerFile(f));
-            }}
-          />
         </div>
 
         {error && (
@@ -143,6 +132,20 @@ export function NewIssuePage() {
         </Button>
         <p className="mt-2 text-center text-label text-muted-foreground">Arth usually replies in the app during office hours.</p>
       </Card>
+      {cameraOpen && (
+        <FieldCapture
+          title="Photo of the problem"
+          verification={PROBLEM_PHOTO}
+          slots={[{ label: 'Photo of the problem' }]}
+          submitLabel="Use this photo"
+          onSubmit={(c) => {
+            setPhoto(c.photos[0]);
+            setCameraOpen(false);
+            return true;
+          }}
+          onClose={() => setCameraOpen(false)}
+        />
+      )}
     </div>
   );
 }

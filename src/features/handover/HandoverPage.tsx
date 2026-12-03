@@ -1,19 +1,20 @@
 import * as React from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
-import { Buildings, Camera, Check, Package, SealCheck, Trash, Truck, WarningCircle } from '@phosphor-icons/react';
+import { Buildings, Camera, Check, Package, SealCheck, Truck, WarningCircle } from '@phosphor-icons/react';
 import { useApi, useWorld } from '@/app/store-context';
-import { validateEvidenceFile } from '@/domain/evidence';
-import type { EvidenceFileMeta, VendorJob } from '@/domain/types';
+import { effectiveVerification } from '@/domain/verification';
+import type { ProofCapture, VendorJob } from '@/domain/types';
 import { formatDayTime } from '@/lib/format';
+import { SUBJECT_NAME } from '@/lib/strings';
 import { cn } from '@/lib/utils';
-import { registerFile, revokeFile } from '@/mock/previews';
 import { Button } from '@/components/ui/button';
 import { Card, Input, Label } from '@/components/ui/primitives';
-import { Sheet, SheetContent } from '@/components/ui/sheet';
-import { CommandErrorNotice, DetailHeader, Notice, PhotoThumb } from '@/components/patterns';
+import { CommandErrorNotice, DetailHeader, Notice } from '@/components/patterns';
 import { useCommand } from '@/components/use-command';
 import { JobNotFound, useOwnJob } from '../jobs/JobDetailPage';
+import { FieldCapture, RevokedCapture } from '../proof/FieldCapture';
+import { ExceptionSheet } from '../proof/StepProofPage';
 
 /** 4 visible custody stages; each is labelled with who confirmed it. */
 function CustodyTracker({ job, clock }: { job: VendorJob; clock: string }) {
@@ -68,11 +69,10 @@ export function HandoverPage() {
   const [packedChecked, setPackedChecked] = React.useState(false);
   const [method, setMethod] = React.useState<'courier' | 'dropoff'>('courier');
   const [courierRef, setCourierRef] = React.useState('');
-  const [receipt, setReceipt] = React.useState<EvidenceFileMeta | undefined>();
-  const [photoError, setPhotoError] = React.useState<string | null>(null);
-  const [confirmOpen, setConfirmOpen] = React.useState(false);
-  const photoRef = React.useRef<HTMLInputElement>(null);
+  const [captureOpen, setCaptureOpen] = React.useState(false);
+  const [exOpen, setExOpen] = React.useState(false);
 
+  if (job && captureOpen && (job.status === 'cancelled' || job.status === 'reassigned')) return <RevokedCapture onClose={() => setCaptureOpen(false)} />;
   if (!job || !job.approvedInstructionPacket) return <JobNotFound />;
   const packet = job.approvedInstructionPacket;
   const back = `/work/${job.id}`;
@@ -102,13 +102,16 @@ export function HandoverPage() {
     const r = await pack.run(job!.id);
     if (r.ok) toast.success('Marked as packed');
   }
-  async function doReport() {
-    const r = await report.run(job!.id, { method, courierRef: method === 'courier' ? courierRef : undefined, receiptPhoto: receipt });
+  async function doReport(capture: ProofCapture) {
+    const r = await report.run(job!.id, { method, courierRef: method === 'courier' ? courierRef : undefined, capture });
     if (r.ok) {
-      setConfirmOpen(false);
+      setCaptureOpen(false);
       toast.success('Handover reported', { description: 'Waiting for Arth to confirm it received the documents.' });
     }
+    return r.ok;
   }
+  const step = job.steps.find((s) => s.id === 'hand_over');
+  const eff = step ? effectiveVerification(job, step) : undefined;
 
   return (
     <div>
@@ -191,70 +194,35 @@ export function HandoverPage() {
               <Input id="courier" value={courierRef} onChange={(e) => setCourierRef(e.target.value)} placeholder="e.g. DC-12345" autoComplete="off" />
             </div>
           )}
-          <div className="mt-4">
-            {receipt ? (
-              <div className="flex items-center gap-3 rounded-[12px] border border-border p-2">
-                <PhotoThumb file={receipt} className="h-[64px] w-[48px]" />
-                <span className="min-w-0 flex-1 truncate text-body">{receipt.name}</span>
-                <button type="button" className="inline-flex h-11 w-11 items-center justify-center rounded-full text-destructive hover:bg-destructive-soft" aria-label="Remove receipt photo" onClick={() => { revokeFile(receipt.id); setReceipt(undefined); }}>
-                  <Trash size={18} />
-                </button>
-              </div>
-            ) : (
-              <Button variant="secondary" onClick={() => photoRef.current?.click()}>
-                <Camera size={18} aria-hidden /> Add receipt photo (optional)
-              </Button>
-            )}
-            <input
-              ref={photoRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              className="sr-only"
-              tabIndex={-1}
-              aria-label="Add receipt photo"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = '';
-                if (!f) return;
-                const err = validateEvidenceFile({ name: f.name, type: f.type, sizeBytes: f.size });
-                setPhotoError(err);
-                if (!err) setReceipt(registerFile(f));
-              }}
-            />
-            {photoError && (
-              <Notice tone="danger" icon={WarningCircle} className="mt-3" live="assertive">
-                {photoError}
-              </Notice>
-            )}
-          </div>
-          <Button size="lg" block className="mt-5" onClick={() => setConfirmOpen(true)}>
+          <p className="mt-4 flex items-start gap-2 text-body text-muted-foreground">
+            <Camera size={20} className="mt-0.5 shrink-0" aria-hidden />
+            Next, take one photo of the sealed envelope as you hand it over. Your location is recorded with it.
+          </p>
+          <Button size="lg" block className="mt-5" onClick={() => setCaptureOpen(true)}>
             Report handover
           </Button>
         </Card>
       )}
 
-      <Sheet open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <SheetContent
-          title="Report handover?"
-          description={
+      {captureOpen && step && eff && (
+        <FieldCapture
+          title={SUBJECT_NAME[eff.v.photo.subject]}
+          verification={eff.v}
+          waived={eff.waived}
+          slots={eff.v.photo.required ? [{ label: SUBJECT_NAME[eff.v.photo.subject] }] : []}
+          submitLabel="Yes, report handover"
+          confirmNote={`${
             method === 'courier'
               ? 'Confirm the courier has collected the originals. Arth will confirm when it receives them.'
               : 'Confirm you handed the originals to the Arth front desk. Arth will confirm receipt.'
-          }
-        >
-          <p className="text-body text-muted-foreground">Only report this after the documents have left your hands.</p>
-          <CommandErrorNotice state={report.state} onRetry={doReport} className="mt-4" />
-          <div className="mt-5 flex flex-col gap-2 sm:flex-row-reverse">
-            <Button size="lg" className="flex-1" onClick={doReport} loading={report.pending}>
-              Yes, report handover
-            </Button>
-            <Button size="lg" variant="secondary" className="flex-1" onClick={() => setConfirmOpen(false)}>
-              Not yet
-            </Button>
-          </div>
-        </SheetContent>
-      </Sheet>
+          } Only report this after the documents have left your hands.`}
+          command={report}
+          onSubmit={doReport}
+          onClose={() => setCaptureOpen(false)}
+          onReportProblem={() => setExOpen(true)}
+        />
+      )}
+      {step && <ExceptionSheet job={job} step={step} open={exOpen} onOpenChange={setExOpen} />}
     </div>
   );
 }

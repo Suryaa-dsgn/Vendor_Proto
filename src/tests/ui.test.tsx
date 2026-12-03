@@ -7,7 +7,7 @@ import { routes } from '@/app/routes';
 import { DemoStore } from '@/mock/store';
 import { buildScenario } from '@/mock/scenarios';
 import { OPS, advanceClock, cancelOrReassign, closeRoundAndSelect, setNetwork, switchPersona, withdrawRound } from '@/mock/ops';
-import { markStep, respondToOffer } from '@/domain/vendorService';
+import { respondToOffer } from '@/domain/vendorService';
 import type { Result, World } from '@/domain/types';
 
 function renderApp(scenarioId: string, path: (w: World) => string, prep?: (w: World) => World) {
@@ -189,7 +189,8 @@ describe('job detail states', () => {
     expect(await detail().findByRole('heading', { name: 'Work completed' })).toBeInTheDocument();
     expect(detail().getByText('Read-only record')).toBeInTheDocument();
     expect(detail().getByText(/Received by Arth/)).toBeInTheDocument();
-    expect(detail().queryByRole('button', { name: /start work|add photos|send|retake|report|can't continue|help/i })).not.toBeInTheDocument();
+    // Help stays available (read earlier messages, call Arth) but offers nothing that edits the job.
+    expect(detail().queryByRole('button', { name: /start work|add photos|send|retake|report|can't continue/i })).not.toBeInTheDocument();
     expect(detail().queryByRole('link', { name: /add photos|retake|hand over|report a problem/i })).not.toBeInTheDocument();
     expect(detail().getByText('Activity')).toBeInTheDocument();
   });
@@ -206,60 +207,46 @@ describe('evidence', () => {
     delete (window as unknown as { Notification?: unknown }).Notification;
   });
 
-  it('E10: first submission rejects a non-photo with a specific message and adds the valid photo', async () => {
-    const { user } = renderApp('blocker', raviJob('AV-2038', '/evidence'), (w) => {
-      const j = w.jobs.find((x) => x.ref === 'AV-2038')!;
-      const r = markStep(w, { jobId: j.id, vendorId: 'v-ravi', stepId: 'collect_document', requestId: 'c1' });
-      if (!r.ok) throw new Error(r.message);
-      return r.world;
-    });
-    const input = await screen.findByTestId('gallery-input');
-    await user.upload(input, [new File(['x'], 'scan.pdf', { type: 'application/pdf' }), new File(['img'], 'page.jpg', { type: 'image/jpeg' })]);
-    expect(await screen.findByText('Photo not added')).toBeInTheDocument();
-    expect(screen.getByText(/"scan.pdf" is not a photo/)).toBeInTheDocument();
-    expect(screen.getByText('1 of 2 pages added')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Remove page 1' }));
-    expect(screen.queryByText('1 of 2 pages added')).not.toBeInTheDocument();
+  it('no gallery or file-picker pathway on any proof, problem or handover screen', async () => {
+    const { user } = renderApp('blocker', raviJob('AV-2038', '/issue/new'));
+    await screen.findByRole('heading', { name: 'Report a problem' });
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    await user.click(screen.getByRole('button', { name: /Take a photo/ }));
+    expect(await screen.findByTestId('sim-banner')).toBeInTheDocument();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.queryByText(/gallery/i)).toBeNull();
   });
 
-  it('rework: only the flagged page must be replaced, the kept page is resent, and sending never completes the job', async () => {
-    const { user, store } = renderApp('qc_rework', raviJob('AV-2035', '/evidence'));
-    expect(await detail().findByRole('heading', { name: 'Retake page 2' })).toBeInTheDocument();
-    expect(screen.getByText(/Kept from version 1/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Send again' }));
-    expect(await screen.findByText('Retake page 2 before sending.')).toBeInTheDocument();
-
-    // Wrong file type for the replacement is refused with a reason.
-    await user.click(screen.getByRole('button', { name: 'Choose page 2 from gallery' }));
-    await user.upload(screen.getByTestId('replace-input'), new File(['x'], 'scan.pdf', { type: 'application/pdf' }));
-    expect(await screen.findByText('Photo not added')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Use a sample photo for page 2' }));
-    expect(screen.getByText('New photo added')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Send again' }));
-    expect(await screen.findByText('Please confirm you checked the photos.')).toBeInTheDocument();
-    await user.click(screen.getByRole('checkbox'));
+  it('rework: only the flagged page is retaken by camera, the kept page is resent, and sending never completes the job', async () => {
+    const { user, store } = renderApp('qc_rework', raviJob('AV-2035', '/proof/add_proof'));
+    expect((await screen.findAllByText(/Page 2 is blurry/)).length).toBeGreaterThan(0);
+    expect(screen.getByTestId('sim-banner')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Take photo: Page 2/ }));
+    expect(await screen.findByText('Kept from version 1')).toBeInTheDocument();
+    expect(await screen.findByText('Location recorded')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Send again' }));
     expect(await detail().findByRole('heading', { name: 'Submitted to Arth' })).toBeInTheDocument();
     const job = jobOf(store, 'AV-2035');
     expect(job.status).toBe('evidence_submitted');
     expect(job.evidenceVersions).toHaveLength(2);
     expect(job.evidenceVersions[1].files[0].id).toMatch(/~kept$/);
-    expect(job.evidenceVersions[1].files[1].id).not.toMatch(/~kept$/);
+    expect(job.evidenceVersions[1].files[1].source).toBe('simulated');
   });
 
   it('upload retry after a dropped connection sends one version only', async () => {
-    const { user, ops, store } = renderApp('qc_rework', raviJob('AV-2035', '/evidence'));
-    await user.click(await screen.findByRole('button', { name: 'Use a sample photo for page 2' }));
-    await user.click(screen.getByRole('checkbox'));
+    const { user, ops, store } = renderApp('qc_rework', raviJob('AV-2035', '/proof/add_proof'));
+    await user.click(await screen.findByRole('button', { name: /Take photo: Page 2/ }));
+    await screen.findByText('Location recorded');
     ops((w) => setNetwork(w, OPS, 'offline'));
     await user.click(screen.getByRole('button', { name: 'Send again' }));
     expect(await screen.findByText("Couldn't send. Try again.")).toBeInTheDocument();
     expect(jobOf(store, 'AV-2035').evidenceVersions).toHaveLength(1);
+    expect(jobOf(store, 'AV-2035').stepEvidence.filter((e) => e.stepId === 'add_proof')).toHaveLength(1);
     ops((w) => setNetwork(w, OPS, 'online'));
     await user.click(screen.getByRole('button', { name: /Try again/ }));
     expect(await detail().findByRole('heading', { name: 'Submitted to Arth' })).toBeInTheDocument();
     expect(jobOf(store, 'AV-2035').evidenceVersions).toHaveLength(2);
+    expect(jobOf(store, 'AV-2035').stepEvidence.filter((e) => e.stepId === 'add_proof')).toHaveLength(2);
   });
 
   it('denied notification permission is explained and the in-app feed still works', async () => {
@@ -278,6 +265,8 @@ describe('handover and revocation', () => {
     await user.click(screen.getByRole('checkbox'));
     await user.click(screen.getByRole('button', { name: 'I have packed the documents' }));
     await user.click(await screen.findByRole('button', { name: 'Report handover' }));
+    await user.click(await screen.findByRole('button', { name: /Take photo: Handover photo/ }));
+    await screen.findByText('Location recorded');
     await user.click(await screen.findByRole('button', { name: 'Yes, report handover' }));
     expect(await screen.findByText('Handover reported. Awaiting Arth confirmation.')).toBeInTheDocument();
     expect(screen.getByText('Waiting for Arth to confirm')).toBeInTheDocument();

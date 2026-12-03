@@ -5,6 +5,8 @@
  */
 import { isAfterOrEqual } from './core';
 import { isRevokedJob } from './transitions';
+import { currentFieldStep, effectiveVerification, latestEvidence, openException, stepPhase } from './verification';
+import { EXCEPTION_LABELS } from './workflows';
 import type { AppNotification, Issue, JobStatus, StepId, VendorJob, VendorOffer, World } from './types';
 
 export function selectVendorProfile(w: World, vendorId: string) {
@@ -42,7 +44,16 @@ export function groupOffers(w: World, vendorId: string) {
 /** Revoked jobs return a limited record: no instruction packet, no evidence files. */
 function redact(job: VendorJob): VendorJob {
   if (!isRevokedJob(job.status)) return job;
-  return { ...job, approvedInstructionPacket: null, evidenceVersions: [], issues: [] };
+  return {
+    ...job,
+    approvedInstructionPacket: null,
+    evidenceVersions: [],
+    issues: [],
+    stepEvidence: [],
+    stepExceptions: [],
+    // Conversation access ends with the assignment.
+    conversation: { assignmentId: job.conversation.assignmentId, messages: [] },
+  };
 }
 
 export function selectJobsForVendor(w: World, vendorId: string): VendorJob[] {
@@ -146,6 +157,20 @@ export interface NextAction {
   cta?: { label: string; to: string } | { label: string; action: 'start' | 'pack' };
 }
 
+export function proofCta(stepId: StepId, photo: boolean): string {
+  if (!photo) return 'Record my location';
+  switch (stepId) {
+    case 'visit_office':
+      return 'Take arrival photo';
+    case 'collect_document':
+      return 'Take collection photo';
+    case 'hand_over':
+      return 'Take handover photo';
+    default:
+      return 'Open camera';
+  }
+}
+
 export function nextAction(job: VendorJob): NextAction {
   const base = `/work/${job.id}`;
   const lastReview = job.evidenceVersions.at(-1)?.review;
@@ -158,21 +183,30 @@ export function nextAction(job: VendorJob): NextAction {
         explanation: 'Read the steps below, then tap Start work. Arth will see that you have begun.',
         cta: { label: 'Start work', action: 'start' },
       };
-    case 'in_progress':
-      if (nextConfirm) {
+    case 'in_progress': {
+      const field = currentFieldStep(job);
+      if (field) {
+        const ex = openException(job, field.id);
+        if (ex) {
+          return { title: `Waiting for Arth: ${EXCEPTION_LABELS[ex.code].toLowerCase()}`, explanation: `You asked Arth about "${field.label}". Arth will reply here.` };
+        }
+        const eff = effectiveVerification(job, field)!;
         return {
-          title: nextConfirm.id === 'visit_office' ? 'Visit the office' : 'Collect the document',
-          explanation:
-            nextConfirm.id === 'visit_office'
-              ? `Go to ${job.officeLabel}. Tap "I visited the office" when you are there.`
-              : 'Get the certified copy at the counter, then mark it as collected.',
+          title: field.label,
+          explanation: field.instructions.join(' '),
+          cta: { label: proofCta(field.id, eff.v.photo.required), to: `${base}/proof/${field.id}` },
         };
       }
+      if (nextConfirm && !nextConfirm.verification) {
+        return { title: nextConfirm.label, explanation: nextConfirm.hint };
+      }
+      const proof = job.steps.find((s) => s.id === 'add_proof');
       return {
-        title: 'Add photos of the document',
+        title: proof?.label === 'Send photos to Arth' || !proof ? 'Add photos of the document' : proof.label,
         explanation: 'Take a clear photo of every page and send them to Arth for review.',
-        cta: { label: 'Add photos', to: `${base}/evidence` },
+        cta: { label: 'Add photos', to: `${base}/proof/add_proof` },
       };
+    }
     case 'evidence_submitted':
     case 'under_ops_review':
       return {
@@ -183,7 +217,7 @@ export function nextAction(job: VendorJob): NextAction {
       return {
         title: 'Upload clearer photos',
         explanation: lastReview?.reason ?? 'Arth asked for changes to your photos.',
-        cta: { label: 'Fix now', to: `${base}/evidence` },
+        cta: { label: 'Fix now', to: `${base}/proof/add_proof` },
       };
     case 'qc_approved':
       return {
@@ -246,18 +280,20 @@ export function flaggedPages(job: VendorJob): number[] {
 export const pagesLabel = (pages: number[], total: number) =>
   pages.length === 0 || pages.length >= total ? 'all pages' : pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.slice(0, -1).join(', ')} and ${pages.at(-1)}`;
 
-export type StageState = 'done' | 'current' | 'waiting' | 'todo';
+export type StageState = 'done' | 'current' | 'waiting' | 'todo' | 'blocked';
 export interface JourneyStage {
   id: string;
   label: string;
   state: StageState;
   at?: string;
   note?: string;
+  /** Step whose proof can be expanded under this stage. */
+  proofStepId?: StepId;
 }
 
 /**
- * Vendor-facing progress derived from the job. Unlike the raw step list, a QC rejection
- * does NOT restart progress: earlier work stays done and a "Fix photos" stage is inserted.
+ * Vendor-facing progress derived from the job and its workflow. Unlike the raw step list, a QC
+ * rejection does NOT restart progress: earlier work stays done and a "Fix photos" stage is inserted.
  */
 export function journey(job: VendorJob): JourneyStage[] {
   const step = (id: StepId) => job.steps.find((s) => s.id === id);
@@ -268,10 +304,23 @@ export function journey(job: VendorJob): JourneyStage[] {
   const reviewing = s === 'evidence_submitted' || s === 'under_ops_review';
   const stages: JourneyStage[] = [
     { id: 'start', label: 'Start work', state: s === 'confirmed' || s === 'ready_to_start' ? 'current' : 'done', at: job.eventLog.find((e) => /^Work started/.test(e.text))?.at },
-    { id: 'visit', label: 'Visit the office', state: step('visit_office')?.doneAt ? 'done' : 'todo', at: step('visit_office')?.doneAt },
-    { id: 'collect', label: 'Collect the document', state: step('collect_document')?.doneAt ? 'done' : 'todo', at: step('collect_document')?.doneAt },
-    { id: 'photos', label: 'Send photos to Arth', state: firstSubmit ? 'done' : 'todo', at: firstSubmit },
   ];
+  for (const id of ['visit_office', 'collect_document'] as StepId[]) {
+    const st = step(id);
+    if (!st) continue;
+    const phase = s === 'in_progress' ? stepPhase(job, st) : st.doneAt ? 'recorded' : 'upcoming';
+    const ev = latestEvidence(job, id);
+    stages.push({
+      id,
+      label: st.label,
+      state: st.doneAt ? 'done' : phase === 'blocked' ? 'blocked' : phase === 'awaiting_review' ? 'waiting' : 'todo',
+      at: st.doneAt,
+      proofStepId: ev ? id : undefined,
+      note: phase === 'changes_requested' ? 'New photo needed' : undefined,
+    });
+  }
+  const proof = step('add_proof');
+  stages.push({ id: 'photos', label: proof?.label ?? 'Send photos to Arth', state: firstSubmit ? 'done' : 'todo', at: firstSubmit, proofStepId: firstSubmit ? 'add_proof' : undefined });
   if (job.evidenceVersions.some((v) => v.review?.decision === 'rejected_with_reason') || s === 'changes_requested') {
     stages.push({
       id: 'fix',
@@ -281,7 +330,7 @@ export function journey(job: VendorJob): JourneyStage[] {
       note: `${job.evidenceVersions.filter((v) => v.review?.decision === 'rejected_with_reason').length} correction round(s)`,
     });
   }
-  stages.push({ id: 'review', label: 'Arth checks photos', state: approvedAt ? 'done' : reviewing ? 'waiting' : 'todo', at: approvedAt });
+  stages.push({ id: 'review', label: step('send_review')?.label ?? 'Arth checks photos', state: approvedAt ? 'done' : reviewing ? 'waiting' : 'todo', at: approvedAt });
   if (job.steps.some((x) => x.id === 'hand_over')) {
     const h = job.handover;
     stages.push({
@@ -289,12 +338,13 @@ export function journey(job: VendorJob): JourneyStage[] {
       label: 'Hand over originals',
       state: h?.reportedAt ? 'done' : s === 'qc_approved' || s === 'physical_handover_pending' ? 'current' : 'todo',
       at: h?.reportedAt,
+      proofStepId: latestEvidence(job, 'hand_over') ? 'hand_over' : undefined,
     });
     stages.push({ id: 'received', label: 'Arth receives originals', state: h?.receivedAt ? 'done' : s === 'handed_to_arth' ? 'waiting' : 'todo', at: h?.receivedAt });
   }
   stages.push({ id: 'closed', label: 'Job closed', state: s === 'completed' ? 'done' : s === 'awaiting_arth_closeout' ? 'waiting' : 'todo', at: job.completedAt });
   // The first not-done stage becomes current when the vendor has work to do and nothing else is marked.
-  if (!stages.some((x) => x.state === 'current' || x.state === 'waiting')) {
+  if (!stages.some((x) => x.state === 'current' || x.state === 'waiting' || x.state === 'blocked')) {
     const first = stages.find((x) => x.state === 'todo');
     if (first) first.state = 'current';
   }

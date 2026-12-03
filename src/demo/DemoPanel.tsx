@@ -10,10 +10,11 @@ import { useStore, useWorld } from '@/app/store-context';
 import { DEMO_OPEN_EVENT } from '@/app/env';
 import { respondToOffer } from '@/domain/vendorService';
 import { JOB_STATUS_LABEL } from '@/domain/selectors';
-import type { NetworkMode, Result, World } from '@/domain/types';
+import type { CaptureSimulation, NetworkMode, Result, World } from '@/domain/types';
+import { EXCEPTION_LABELS } from '@/domain/workflows';
 import { formatDayTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { REJECTION_PRESETS, REPLY_PRESETS } from '@/mock/fixtures';
+import { REJECTION_PRESETS, REPLY_PRESETS, STEP_REJECTION_PRESETS, annexeFor } from '@/mock/fixtures';
 import {
   OPS,
   advanceClock,
@@ -23,7 +24,13 @@ import {
   opsCompleteJob,
   opsConfirmPhysicalReceipt,
   opsDecideFee,
+  opsDecideStepException,
+  opsReviewStepEvidence,
+  setCaptureSimulation,
   opsMarkIssueReviewing,
+  opsMarkConversationRead,
+  opsSendJobMessage,
+  setAutoReply,
   opsReplyToIssue,
   opsResolveIssue,
   opsReviewEvidence,
@@ -33,6 +40,12 @@ import {
   withdrawRound,
 } from '@/mock/ops';
 import { SCENARIOS } from '@/mock/scenarios';
+
+const ARTH_MESSAGE_PRESETS = [
+  'Hi, this is Arth Operations. How is it going at the office?',
+  'Reminder: the counter closes for lunch at 1:30 PM.',
+  'Please check the job page: we updated the office directions.',
+];
 import * as Dialog from '@radix-ui/react-dialog';
 
 function useOps() {
@@ -162,6 +175,81 @@ export function DemoPanel() {
         </label>
       </Block>
 
+      <Block title="Field proof capture (simulation)">
+        <label className="flex min-h-10 items-center gap-2 text-[13px] font-medium">
+          <input
+            type="checkbox"
+            checked={w.simulation.enabled}
+            onChange={(e) => run((x) => setCaptureSimulation(x, OPS, { enabled: e.target.checked }))}
+            className="h-5 w-5 accent-[var(--warning)]"
+          />
+          Simulated camera and location
+        </label>
+        <p className="text-[13px] text-muted-foreground">
+          {w.simulation.enabled
+            ? 'The camera screen shows a SIMULATION banner and generates fake photos and readings. Records are marked "Simulated".'
+            : 'Off: the real browser camera and GPS are used. Demo offices are fictional (near 0°, 0°), so real locations will show "mismatch" by design.'}
+        </p>
+        {w.simulation.enabled && (
+          <>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-[13px] text-muted-foreground">Location:</span>
+              {(
+                [
+                  ['match', 'At the office'],
+                  ['mismatch', '2 km away'],
+                  ['poor_accuracy', 'Poor accuracy'],
+                  ['denied', 'Permission denied'],
+                  ['unavailable', 'GPS off'],
+                  ['timeout', 'Timeout'],
+                ] as [CaptureSimulation['location'], string][]
+              ).map(([k, label]) => (
+                <Btn key={k} onClick={() => run((x) => setCaptureSimulation(x, OPS, { location: k }), `location: ${label}`)}>
+                  {w.simulation.location === k ? '● ' : ''}
+                  {label}
+                </Btn>
+              ))}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-[13px] text-muted-foreground">Camera:</span>
+              {(
+                [
+                  ['ok', 'Works'],
+                  ['denied', 'Permission denied'],
+                  ['unavailable', 'No camera'],
+                ] as [CaptureSimulation['camera'], string][]
+              ).map(([k, label]) => (
+                <Btn key={k} onClick={() => run((x) => setCaptureSimulation(x, OPS, { camera: k }), `camera: ${label}`)}>
+                  {w.simulation.camera === k ? '● ' : ''}
+                  {label}
+                </Btn>
+              ))}
+            </div>
+          </>
+        )}
+      </Block>
+
+      <Block title="Messages (simulated Arth Operations)">
+        <label className="flex min-h-10 items-center gap-2 text-[13px] font-medium">
+          <input type="checkbox" checked={w.autoReply} onChange={(e) => run((x) => setAutoReply(x, OPS, e.target.checked))} className="h-5 w-5 accent-[var(--warning)]" />
+          Auto-reply to vendor messages
+        </label>
+        <p className="text-[13px] text-muted-foreground">
+          Canned replies only. They point the vendor to the proper step or request and never approve anything. Calls are not simulated: Call Arth only opens the phone dialer.
+        </p>
+        {activeJobs
+          .filter((j) => j.vendorId === w.activeVendorId)
+          .map((j) => (
+            <div key={j.id} className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-[13px] font-medium">{j.ref}:</span>
+              <Btn onClick={() => run((x) => opsSendJobMessage(x, OPS, j.id, ARTH_MESSAGE_PRESETS[j.conversation.messages.length % ARTH_MESSAGE_PRESETS.length]), 'message sent')}>
+                Send Arth message
+              </Btn>
+              <Btn onClick={() => run((x) => opsMarkConversationRead(x, OPS, j.id), 'marked seen')}>Mark seen by Arth</Btn>
+            </div>
+          ))}
+      </Block>
+
       <Block title="Dispatch rounds (open)">
         {openRounds.length === 0 && <p className="text-[13px] text-muted-foreground">No open rounds.</p>}
         {openRounds.map((r) => {
@@ -257,6 +345,55 @@ export function DemoPanel() {
                 </>
               )}
             </div>
+            {j.stepExceptions
+              .filter((e) => e.status === 'requested')
+              .map((e) => (
+                <div key={e.id} className="mt-3 rounded-[8px] bg-warning-soft p-2">
+                  <p className="text-[13px] font-medium">
+                    {e.ref}: {j.steps.find((s) => s.id === e.stepId)?.label} · {EXCEPTION_LABELS[e.code]}
+                  </p>
+                  {e.note && <p className="text-[12.5px] text-muted-foreground">“{e.note}”</p>}
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    <Btn
+                      tone="good"
+                      onClick={() =>
+                        run(
+                          (x) =>
+                            opsDecideStepException(x, OPS, {
+                              jobId: j.id,
+                              exceptionId: e.id,
+                              approve: true,
+                              alternateLocation: e.code === 'wrong_office' && j.approvedInstructionPacket ? annexeFor(j.approvedInstructionPacket.officeLocation) : undefined,
+                            }),
+                          'exception approved',
+                        )
+                      }
+                    >
+                      {e.code === 'wrong_office' ? 'Approve alternate office' : 'Approve exception'}
+                    </Btn>
+                    <Btn tone="bad" onClick={() => run((x) => opsDecideStepException(x, OPS, { jobId: j.id, exceptionId: e.id, approve: false }), 'exception declined')}>
+                      Decline
+                    </Btn>
+                  </div>
+                </div>
+              ))}
+            {j.stepEvidence
+              .filter((e) => e.review.status === 'pending' && e.stepId !== 'add_proof')
+              .map((e) => (
+                <div key={e.id} className="mt-3 rounded-[8px] bg-surface p-2">
+                  <p className="text-[13px] font-medium">
+                    {e.stepId} proof v{e.version} · {e.location.outcome}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    <Btn tone="good" onClick={() => run((x) => opsReviewStepEvidence(x, OPS, { jobId: j.id, evidenceId: e.id, approve: true }), 'step proof approved')}>
+                      Approve proof
+                    </Btn>
+                    <Btn tone="bad" onClick={() => run((x) => opsReviewStepEvidence(x, OPS, { jobId: j.id, evidenceId: e.id, approve: false, remarks: STEP_REJECTION_PRESETS[0] }), 'new photo requested')}>
+                      Request new photo
+                    </Btn>
+                  </div>
+                </div>
+              ))}
             {j.issues
               .filter((i) => i.status !== 'resolved')
               .map((i) => (

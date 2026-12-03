@@ -10,7 +10,7 @@
  */
 import * as React from 'react';
 import { Link } from 'react-router-dom';
-import { CaretDown, CaretRight, Check, Circle, HourglassMedium, type Icon } from '@phosphor-icons/react';
+import { CaretDown, CaretRight, Check, Circle, HourglassMedium, Pause, type Icon } from '@phosphor-icons/react';
 import { cn } from '@/lib/utils';
 import type { JourneyStage } from '@/domain/selectors';
 
@@ -219,11 +219,22 @@ export function Segmented({ items, label }: { items: { to: string; label: string
 }
 
 /** Compact progress. Collapsed: done count + current + next. Expanded: all stages with times. */
-export function StageList({ stages, format, collapsible = true }: { stages: JourneyStage[]; format: (iso: string) => string; collapsible?: boolean }) {
+export function StageList({
+  stages,
+  format,
+  collapsible = true,
+  renderDetail,
+}: {
+  stages: JourneyStage[];
+  format: (iso: string) => string;
+  collapsible?: boolean;
+  /** Expandable read-only detail (e.g. proof summary) under a stage. */
+  renderDetail?: (stage: JourneyStage) => React.ReactNode;
+}) {
   const [all, setAll] = React.useState(!collapsible);
   const currentIdx = Math.max(
     0,
-    stages.findIndex((s) => s.state === 'current' || s.state === 'waiting'),
+    stages.findIndex((s) => s.state === 'current' || s.state === 'waiting' || s.state === 'blocked'),
   );
   const doneCount = stages.filter((s) => s.state === 'done').length;
   const visible = all ? stages : stages.slice(currentIdx, currentIdx + 2);
@@ -249,20 +260,46 @@ export function StageList({ stages, format, collapsible = true }: { stages: Jour
                   s.state === 'current' && 'bg-primary text-primary-foreground',
                   s.state === 'waiting' && 'bg-surface text-muted-foreground ring-1 ring-[var(--border-strong)]',
                   s.state === 'todo' && 'bg-background ring-1 ring-[var(--border-strong)]',
+                  s.state === 'blocked' && 'bg-warning-soft text-warning ring-1 ring-warning/50',
                 )}
               >
-                {s.state === 'done' ? <Check size={13} weight="bold" /> : s.state === 'current' ? <Circle size={8} weight="fill" /> : s.state === 'waiting' ? <HourglassMedium size={13} weight="bold" /> : null}
+                {s.state === 'done' ? (
+                  <Check size={13} weight="bold" />
+                ) : s.state === 'current' ? (
+                  <Circle size={8} weight="fill" />
+                ) : s.state === 'waiting' ? (
+                  <HourglassMedium size={13} weight="bold" />
+                ) : s.state === 'blocked' ? (
+                  <Pause size={12} weight="bold" />
+                ) : null}
               </span>
               <div className="min-w-0 flex-1">
                 <p className={cn('leading-snug', s.state === 'current' ? 'font-semibold' : s.state === 'todo' ? 'text-muted-foreground' : 'font-medium')}>
                   {s.label}
                   <span className="sr-only">
-                    {s.state === 'done' ? ', done' : s.state === 'current' ? ', your step now' : s.state === 'waiting' ? ', waiting for Arth' : ', later'}
+                    {s.state === 'done'
+                      ? ', done'
+                      : s.state === 'current'
+                        ? ', your step now'
+                        : s.state === 'waiting'
+                          ? ', waiting for Arth'
+                          : s.state === 'blocked'
+                            ? ', on hold until Arth replies'
+                            : ', later'}
                   </span>
                 </p>
                 {s.state === 'done' && s.at && <p className="text-label text-muted-foreground">{format(s.at)}</p>}
-                {s.state === 'current' && <p className="text-label font-medium text-primary">Your step now</p>}
+                {s.state === 'current' && <p className="text-label font-medium text-primary">{s.note ?? 'Your step now'}</p>}
                 {s.state === 'waiting' && <p className="text-label text-muted-foreground">Arth's turn</p>}
+                {s.state === 'blocked' && <p className="text-label font-medium text-warning">On hold: waiting for Arth's decision</p>}
+                {s.state === 'done' && renderDetail && s.proofStepId && (
+                  <details className="group/p mt-1">
+                    <summary className="inline-flex min-h-11 cursor-pointer list-none items-center gap-1 text-[14px] font-semibold text-primary [&::-webkit-details-marker]:hidden">
+                      View proof <CaretDown size={14} className="transition-transform group-open/p:rotate-180" aria-hidden />
+                    </summary>
+                    <div className="pb-1 pt-1">{renderDetail(s)}</div>
+                  </details>
+                )}
               </div>
             </li>
           );

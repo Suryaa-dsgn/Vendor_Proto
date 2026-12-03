@@ -5,12 +5,14 @@ import { AppShell } from './AppShell';
 import { DEMO_ENABLED } from './env';
 import { useWorld } from './store-context';
 import { DemoDock, DemoPage } from '@/demo/DemoPanel';
+import { AutoResponder } from '@/demo/AutoResponder';
 import { WelcomePage } from '@/features/auth/WelcomePage';
 import { WorkLayout, WorkIndexPanel } from '@/features/jobs/MyWorkPage';
 import { JobDetailPage } from '@/features/jobs/JobDetailPage';
-import { EvidencePage } from '@/features/evidence/EvidencePage';
+import { StepProofPage } from '@/features/proof/StepProofPage';
 import { IssueThreadPage, NewIssuePage } from '@/features/issues/IssuePages';
 import { HandoverPage } from '@/features/handover/HandoverPage';
+import { ConversationPage } from '@/features/communication/ConversationPage';
 import { OffersIndexPanel, OffersLayout } from '@/features/offers/OffersPage';
 import { OfferDetailPage } from '@/features/offers/OfferDetailPage';
 import { NotificationsPage } from '@/features/notifications/NotificationsPage';
@@ -23,6 +25,7 @@ function Root() {
     <>
       <Outlet />
       {DEMO_ENABLED && <DemoDock />}
+      {DEMO_ENABLED && <AutoResponder />}
       <Toaster position="top-center" closeButton toastOptions={{ className: 'font-sans', duration: 3500 }} />
     </>
   );
@@ -67,10 +70,13 @@ export const routes: RouteObject[] = [
             children: [
               { index: true, element: <WorkIndexPanel /> },
               { path: ':jobId', element: <JobDetailPage />, handle: detail },
-              { path: ':jobId/evidence', element: <EvidencePage />, handle: detail },
+              // Old link kept for bookmarks and notifications: document pages are now camera-only proof.
+              { path: ':jobId/evidence', element: <Navigate to="../proof/add_proof" relative="path" replace />, handle: detail },
+              { path: ':jobId/proof/:stepId', element: <StepProofPage />, handle: detail },
               { path: ':jobId/issue/new', element: <NewIssuePage />, handle: detail },
               { path: ':jobId/issues/:issueId', element: <IssueThreadPage />, handle: detail },
               { path: ':jobId/handover', element: <HandoverPage />, handle: detail },
+              { path: ':jobId/messages', element: <ConversationPage />, handle: detail },
             ],
           },
           {

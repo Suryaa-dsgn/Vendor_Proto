@@ -8,6 +8,7 @@ import {
   respondToOffer,
   startJob,
   submitEvidence,
+  submitStepProof,
 } from '@/domain/vendorService';
 import { groupJobs, selectJob, selectJobsForVendor } from '@/domain/selectors';
 import {
@@ -20,7 +21,7 @@ import {
   opsReviewEvidence,
 } from '@/mock/ops';
 import type { Actor, World } from '@/domain/types';
-import { must, photos, req, scenario } from './helpers';
+import { cap, capNoPhotos, must, photos, req, scenario } from './helpers';
 
 const RAVI = 'v-ravi';
 const jobOf = (w: World, ref: string) => w.jobs.find((j) => j.ref === ref)!;
@@ -29,8 +30,8 @@ function inProgressCollected(ref = 'AV-2041') {
   let w = scenario('assigned');
   const id = jobOf(w, ref).id;
   w = must(startJob(w, { jobId: id, vendorId: RAVI, requestId: req() }));
-  w = must(markStep(w, { jobId: id, vendorId: RAVI, stepId: 'visit_office', requestId: req() }));
-  w = must(markStep(w, { jobId: id, vendorId: RAVI, stepId: 'collect_document', requestId: req() }));
+  w = must(submitStepProof(w, { jobId: id, vendorId: RAVI, stepId: 'visit_office', capture: cap(w, id, 'visit_office'), requestId: req() }));
+  w = must(submitStepProof(w, { jobId: id, vendorId: RAVI, stepId: 'collect_document', capture: cap(w, id, 'collect_document'), requestId: req() }));
   return { w, id };
 }
 
@@ -54,15 +55,19 @@ describe('job execution and permissions', () => {
   it('steps must be done in order and only while in progress', () => {
     let w = scenario('assigned');
     const id = jobOf(w, 'AV-2041').id;
-    expect(markStep(w, { jobId: id, vendorId: RAVI, stepId: 'visit_office', requestId: req() }).ok).toBe(false);
+    expect(submitStepProof(w, { jobId: id, vendorId: RAVI, stepId: 'visit_office', capture: cap(w, id, 'visit_office'), requestId: req() }).ok).toBe(false);
     w = must(startJob(w, { jobId: id, vendorId: RAVI, requestId: req() }));
-    const outOfOrder = markStep(w, { jobId: id, vendorId: RAVI, stepId: 'collect_document', requestId: req() });
+    const outOfOrder = submitStepProof(w, { jobId: id, vendorId: RAVI, stepId: 'collect_document', capture: cap(w, id, 'collect_document'), requestId: req() });
     expect(outOfOrder.ok).toBe(false);
+    // Proof steps can never be completed with a one-tap confirmation.
+    const tap = markStep(w, { jobId: id, vendorId: RAVI, stepId: 'visit_office', requestId: req() });
+    expect(tap.ok).toBe(false);
+    if (!tap.ok) expect(tap.code).toBe('proof_required');
   });
 
   it('evidence submission never auto-approves or completes the job', () => {
     const { w, id } = inProgressCollected();
-    const w2 = must(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(2), acknowledged: true, requestId: req() }));
+    const w2 = must(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(2), acknowledged: true, capture: capNoPhotos(w, id), requestId: req() }));
     const job = jobOf(w2, 'AV-2041');
     expect(job.status).toBe('evidence_submitted');
     expect(job.evidenceVersions[0].review).toBeUndefined();
@@ -70,15 +75,15 @@ describe('job execution and permissions', () => {
 
   it('validates page count, acknowledgement and duplicate submission', () => {
     const { w, id } = inProgressCollected();
-    expect(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(1), acknowledged: true, requestId: req() }).ok).toBe(false);
-    expect(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(2), acknowledged: false, requestId: req() }).ok).toBe(false);
+    expect(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(1), acknowledged: true, capture: capNoPhotos(w, id), requestId: req() }).ok).toBe(false);
+    expect(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(2), acknowledged: false, capture: capNoPhotos(w, id), requestId: req() }).ok).toBe(false);
     const bad = [{ ...photos(2)[0], type: 'application/pdf' }, photos(2)[1]];
-    expect(submitEvidence(w, { jobId: id, vendorId: RAVI, files: bad, acknowledged: true, requestId: req() }).ok).toBe(false);
+    expect(submitEvidence(w, { jobId: id, vendorId: RAVI, files: bad, acknowledged: true, capture: capNoPhotos(w, id), requestId: req() }).ok).toBe(false);
     const key = req();
-    const w2 = must(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(2), acknowledged: true, requestId: key }));
-    const replay = must(submitEvidence(w2, { jobId: id, vendorId: RAVI, files: photos(2), acknowledged: true, requestId: key }));
+    const w2 = must(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(2), acknowledged: true, capture: capNoPhotos(w, id), requestId: key }));
+    const replay = must(submitEvidence(w2, { jobId: id, vendorId: RAVI, files: photos(2), acknowledged: true, capture: capNoPhotos(w2, id), requestId: key }));
     expect(jobOf(replay, 'AV-2041').evidenceVersions).toHaveLength(1);
-    const again = submitEvidence(w2, { jobId: id, vendorId: RAVI, files: photos(2), acknowledged: true, requestId: req() });
+    const again = submitEvidence(w2, { jobId: id, vendorId: RAVI, files: photos(2), acknowledged: true, capture: capNoPhotos(w2, id), requestId: req() });
     expect(again.ok).toBe(false);
   });
 
@@ -86,10 +91,10 @@ describe('job execution and permissions', () => {
     let w = scenario('qc_rework');
     const id = jobOf(w, 'AV-2035').id;
     expect(jobOf(w, 'AV-2035').status).toBe('changes_requested');
-    w = must(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(2, 'v2'), acknowledged: true, requestId: req() }));
+    w = must(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(2, 'v2'), acknowledged: true, capture: capNoPhotos(w, id), requestId: req() }));
     w = must(opsReviewEvidence(w, OPS, { jobId: id, approve: false, reason: 'Page 1 is missing. Please add a photo of every page.' }));
     expect(jobOf(w, 'AV-2035').status).toBe('changes_requested');
-    w = must(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(2, 'v3'), acknowledged: true, requestId: req() }));
+    w = must(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(2, 'v3'), acknowledged: true, capture: capNoPhotos(w, id), requestId: req() }));
     w = must(opsReviewEvidence(w, OPS, { jobId: id, approve: true }));
     const job = jobOf(w, 'AV-2035');
     expect(job.status).toBe('qc_approved');
@@ -99,7 +104,7 @@ describe('job execution and permissions', () => {
 
   it('a rejection must carry a reason', () => {
     const { w, id } = inProgressCollected();
-    const w2 = must(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(2), acknowledged: true, requestId: req() }));
+    const w2 = must(submitEvidence(w, { jobId: id, vendorId: RAVI, files: photos(2), acknowledged: true, capture: capNoPhotos(w, id), requestId: req() }));
     expect(opsReviewEvidence(w2, OPS, { jobId: id, approve: false, reason: ' ' }).ok).toBe(false);
   });
 
@@ -122,9 +127,11 @@ describe('job execution and permissions', () => {
   it('E16: handover claim is not Arth receipt, and receipt is not completion', () => {
     let w = scenario('handover');
     const id = jobOf(w, 'AV-2041').id;
-    expect(reportPhysicalHandover(w, { jobId: id, vendorId: RAVI, method: 'courier', requestId: req() }).ok).toBe(false);
+    expect(reportPhysicalHandover(w, { jobId: id, vendorId: RAVI, method: 'courier', capture: cap(w, id, 'hand_over'), requestId: req() }).ok).toBe(false);
     w = must(markPacked(w, { jobId: id, vendorId: RAVI, requestId: req() }));
-    w = must(reportPhysicalHandover(w, { jobId: id, vendorId: RAVI, method: 'courier', courierRef: 'DC-1', requestId: req() }));
+    // Handover cannot be reported without its photo proof.
+    expect(reportPhysicalHandover(w, { jobId: id, vendorId: RAVI, method: 'courier', capture: { ...cap(w, id, 'hand_over'), photos: [] }, requestId: req() }).ok).toBe(false);
+    w = must(reportPhysicalHandover(w, { jobId: id, vendorId: RAVI, method: 'courier', courierRef: 'DC-1', capture: cap(w, id, 'hand_over'), requestId: req() }));
     let job = jobOf(w, 'AV-2041');
     expect(job.status).toBe('handed_to_arth');
     expect(job.handover?.status).toBe('in_transit');
@@ -152,7 +159,7 @@ describe('job execution and permissions', () => {
     const roundsBefore = w.rounds.length;
     w = must(cancelOrReassign(w, OPS, { jobId: id, mode: 'reassign' }));
     expect(selectJob(w, RAVI, id)!.approvedInstructionPacket).toBeNull();
-    const blocked = markStep(w, { jobId: id, vendorId: RAVI, stepId: 'collect_document', requestId: req() });
+    const blocked = submitStepProof(w, { jobId: id, vendorId: RAVI, stepId: 'collect_document', capture: cap(w, id, 'collect_document'), requestId: req() });
     expect(blocked.ok).toBe(false);
     if (!blocked.ok) expect(blocked.code).toBe('forbidden');
     expect(w.rounds.length).toBe(roundsBefore + 1);

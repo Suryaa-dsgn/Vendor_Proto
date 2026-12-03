@@ -260,7 +260,8 @@ export function FakeDocThumb({ label, blurry, className }: { label?: string; blu
 }
 
 export function PhotoThumb({ file, blurry, className }: { file: EvidenceFileMeta; blurry?: boolean; className?: string }) {
-  const url = file.source === 'device' ? previewUrl(file.id) : undefined;
+  const live = file.source === 'device' || file.source === 'camera';
+  const url = live ? previewUrl(file.id) : undefined;
   if (url) {
     return (
       <div className={cn('relative overflow-hidden rounded-[10px] border border-border bg-surface', className)}>
@@ -269,7 +270,7 @@ export function PhotoThumb({ file, blurry, className }: { file: EvidenceFileMeta
       </div>
     );
   }
-  if (file.source === 'device') {
+  if (live) {
     return (
       <div className={cn('flex flex-col items-center justify-center rounded-[10px] border border-dashed border-border bg-surface p-2 text-center text-[12px] text-muted-foreground', className)}>
         <span className="font-medium text-foreground">{file.label ?? file.name}</span>
@@ -277,7 +278,7 @@ export function PhotoThumb({ file, blurry, className }: { file: EvidenceFileMeta
       </div>
     );
   }
-  return <FakeDocThumb label={file.label} blurry={blurry} className={className} />;
+  return <FakeDocThumb label={file.label ?? (file.source === 'simulated' ? 'Simulated' : undefined)} blurry={blurry} className={className} />;
 }
 
 export function TextLink({ to, children }: { to: string; children: React.ReactNode }) {

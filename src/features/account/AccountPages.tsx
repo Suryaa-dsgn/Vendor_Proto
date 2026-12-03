@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { BellRinging, CaretRight, ChatCircleText, Globe, Lifebuoy, MapPin, Question, SignOut, Wrench } from '@phosphor-icons/react';
+import { BellRinging, CaretRight, ChatCircleText, ChatsCircle, Globe, Lifebuoy, MapPin, Phone, PhoneSlash, Question, SignOut, Wrench } from '@phosphor-icons/react';
 import { useStore, useWorld } from '@/app/store-context';
 import { selectJobsForVendor, selectVendorProfile } from '@/domain/selectors';
 import { ISSUE_LABELS } from '@/domain/vendorService';
@@ -11,6 +11,10 @@ import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { DetailHeader, EmptyState, Notice } from '@/components/patterns';
 import { ISSUE_STATUS_LABEL } from '../jobs/JobDetailPage';
 import { PageTitle } from '../shared/SplitView';
+import { CallArthSheet } from '../communication/ContactArth';
+import { conversationVisible, unreadCount } from '@/domain/messaging';
+import { supportLine } from '@/app/support';
+import { t } from '@/lib/strings';
 
 type PushState = 'unknown' | 'unsupported' | 'granted' | 'denied' | 'default';
 
@@ -104,7 +108,7 @@ export function AccountPage() {
 
       <Card className="mt-4 py-1 sm:py-1">
         <div className="divide-y divide-border">
-          <Row icon={Lifebuoy} label="Help and my requests" value="Common questions and problems you reported" to="/account/help" />
+          <Row icon={Lifebuoy} label="Help and my requests" value="Messages, calling Arth, problems you reported" to="/account/help" />
         </div>
       </Card>
 
@@ -157,10 +161,58 @@ export function HelpPage() {
       .flatMap((j) => j.issues.map((i) => ({ job: j, issue: i })))
       .sort((a, b) => b.issue.createdAt.localeCompare(a.issue.createdAt)),
   );
+  const conversations = useWorld((w) =>
+    selectJobsForVendor(w, w.activeVendorId)
+      .filter((j) => conversationVisible(j) && j.conversation.messages.length > 0)
+      .sort((a, b) => (b.conversation.messages.at(-1)!.at).localeCompare(a.conversation.messages.at(-1)!.at)),
+  );
+  const [callOpen, setCallOpen] = React.useState(false);
+  const line = supportLine();
   return (
     <div className="max-w-[720px]">
       <DetailHeader title="Help" backTo="/account" backLabel="Back to account" />
-      <h2 className="mb-3 text-[16px] font-semibold">My requests to Arth</h2>
+      <h2 className="mb-3 text-[16px] font-semibold">Messages with Arth</h2>
+      {conversations.length === 0 ? (
+        <EmptyState icon={ChatsCircle} title="No messages yet" body="To message Arth about a job, open the job and tap Help." />
+      ) : (
+        <ul className="divide-y divide-border overflow-hidden rounded-card border border-border">
+          {conversations.map((j) => {
+            const last = j.conversation.messages.at(-1)!;
+            const n = unreadCount(j);
+            return (
+              <li key={j.id}>
+                <Link to={`/work/${j.id}/messages`} className="flex min-h-14 items-center gap-3 p-4 hover:bg-surface">
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium">
+                      {j.ref} · {j.serviceLabel}
+                    </span>
+                    <span className="block truncate text-label text-muted-foreground">
+                      {last.from === 'arth' ? 'Arth: ' : 'You: '}
+                      {last.text}
+                    </span>
+                  </span>
+                  {n > 0 ? <Badge tone="primary">{n} new</Badge> : <span className="text-label text-muted-foreground">{formatDayTime(last.at, clock)}</span>}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <button
+        type="button"
+        onClick={() => setCallOpen(true)}
+        className="mt-3 flex min-h-14 w-full items-center gap-3 rounded-card border border-border p-4 text-left hover:bg-surface"
+      >
+        {line.status === 'configured' ? <Phone size={22} className="text-primary" aria-hidden /> : <PhoneSlash size={22} className="text-muted-foreground" aria-hidden />}
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium">{t('comm.call')}</span>
+          <span className="text-label text-muted-foreground">{line.status === 'configured' ? t('comm.callMeta') : t('comm.callMetaOff')}</span>
+        </span>
+        <CaretRight size={18} className="text-muted-foreground" aria-hidden />
+      </button>
+      <CallArthSheet open={callOpen} onOpenChange={setCallOpen} />
+
+      <h2 className="mb-3 mt-8 text-[16px] font-semibold">My requests to Arth</h2>
       {requests.length === 0 ? (
         <EmptyState icon={ChatCircleText} title="No requests yet" body="If something goes wrong in a job, use Report a problem inside that job." />
       ) : (
@@ -192,7 +244,7 @@ export function HelpPage() {
           </details>
         ))}
       </div>
-      <p className="mt-6 text-label text-muted-foreground">All support happens inside this app. There is no phone or chat-app workflow.</p>
+      <p className="mt-6 text-label text-muted-foreground">Support happens inside this app: messages, problem reports and approvals. Call Arth only opens your phone's dialer. There are no chat-app or text-message channels.</p>
     </div>
   );
 }

@@ -2,7 +2,54 @@
  * Fictional sample data. Every office, person, number and reference here is invented.
  * Do not replace with real customer, government or vendor data.
  */
-import type { SafeInstructionPacket, TaskTemplate, Vendor } from '@/domain/types';
+import type { ExpectedLocation, SafeInstructionPacket, TaskTemplate, Vendor } from '@/domain/types';
+
+/**
+ * FICTIONAL expected locations. Coordinates are deliberately placed near 0°, 0°
+ * (open ocean, "Null Island") so they can never point at a real office or person.
+ * A real phone will therefore always show "location mismatch" unless the labelled
+ * simulation mode is used. That is intended: success is never hardcoded.
+ */
+const loc = (id: string, label: string, lat: number, lng: number, directions: string[]): ExpectedLocation => ({ id, label, lat, lng, directions });
+
+export const LOCATIONS = {
+  GFL: loc('LOC-DEMO-SRO-GFL', 'Sub-Registrar Office, Greenfield Layout', 0.0412, 0.0731, [
+    'Civic Block is the grey building opposite the 4th Cross bus stop.',
+    'Take the stairs on the left to the 2nd floor.',
+    'The record room is at the end of the corridor, Counter 3.',
+  ]),
+  GFL_ANNEXE: loc('LOC-DEMO-SRO-GFL-ANNEXE', 'Record room annexe, Greenfield Layout', 0.0429, 0.0745, [
+    'The record room has moved for this week to the single-storey annexe behind Civic Block.',
+    'Enter from the side gate on 5th Cross.',
+  ]),
+  RVE: loc('LOC-DEMO-SRO-RVE', 'Sub-Registrar Office, Riverside Extension', 0.0386, 0.0815, [
+    'Old Mill Compound gate is next to the water tank.',
+    'Block B is the second building on the right. Ground floor, Counter 3.',
+  ]),
+  RVE14: loc('LOC-DEMO-JSR-RVE14', 'Joint Sub-Registrar, Riverside Ward 14', 0.0359, 0.0842, [
+    'On Old Market Road, above the cooperative bank.',
+    'First floor, ask for the record keeper.',
+  ]),
+  LKV: loc('LOC-DEMO-SRO-LKV', 'Sub-Registrar Office, Lakeview Ward', 0.0451, 0.0668, [
+    'Lake Road Annexe is behind the ward office, entry from Lake Road.',
+    'Ground floor, Counter 3.',
+  ]),
+  LKV_TALUK: loc('LOC-DEMO-TLK-LKV', 'Taluk Office, Lakeview Ward', 0.0447, 0.0672, [
+    'Revenue Building is the first building inside the taluk campus.',
+    'Fee counter 1 is on the ground floor, right of the entrance.',
+  ]),
+} satisfies Record<string, ExpectedLocation>;
+
+/** DEMO: a fictional temporary counter about 300 m from an office, used when Arth approves "office has moved". */
+export function annexeFor(office: ExpectedLocation): ExpectedLocation {
+  return {
+    id: `${office.id}-ANNEXE`,
+    label: `Temporary counter near ${office.label}`,
+    lat: office.lat + 0.0027,
+    lng: office.lng,
+    directions: ['The counter has moved for this week to the annexe behind the main building.', 'Enter from the side gate and ask at the help desk.'],
+  };
+}
 
 export const VENDORS: Vendor[] = [
   {
@@ -44,10 +91,11 @@ const HANDOVER_TEXT =
   'Pack the originals flat in the Arth document envelope. Then either hand them to the Arth courier partner ("DemoCourier") ' +
   'or drop them at the Arth front desk: Ground floor, Sample Tower, Hill Road, 10:00 AM to 6:00 PM.';
 
-function ccPacket(id: string, office: string, address: string, docNo: string, pages: number): SafeInstructionPacket {
+function ccPacket(id: string, office: string, address: string, docNo: string, pages: number, location: ExpectedLocation): SafeInstructionPacket {
   return {
     id,
     officeName: office,
+    officeLocation: location,
     officeAddressLine: address,
     officeHours: 'Mon to Sat, 10:00 AM to 5:30 PM',
     counter: 'Counter 3, Record room',
@@ -97,7 +145,8 @@ export const T = {
     prerequisites: CC_PREREQ,
     estimatedTurnaround: 'About half a day at the office',
     deadlineISO: at(2, 17),
-    packet: ccPacket('TP-2041', 'Sub-Registrar Office, Greenfield Layout', '2nd floor, Civic Block, 4th Cross, Greenfield Layout', 'SMP-GFL-2026-00417', 2),
+    workflowId: 'certified_copy',
+    packet: ccPacket('TP-2041', 'Sub-Registrar Office, Greenfield Layout', '2nd floor, Civic Block, 4th Cross, Greenfield Layout', 'SMP-GFL-2026-00417', 2, LOCATIONS.GFL),
   },
   AV2044: {
     taskPacketId: 'TP-2044',
@@ -109,7 +158,8 @@ export const T = {
     prerequisites: CC_PREREQ,
     estimatedTurnaround: 'About half a day at the office',
     deadlineISO: at(3, 17),
-    packet: ccPacket('TP-2044', 'Sub-Registrar Office, Riverside Extension', 'Block B, Old Mill Compound, Riverside Extension', 'SMP-RVE-2026-00982', 3),
+    workflowId: 'certified_copy',
+    packet: ccPacket('TP-2044', 'Sub-Registrar Office, Riverside Extension', 'Block B, Old Mill Compound, Riverside Extension', 'SMP-RVE-2026-00982', 3, LOCATIONS.RVE),
   },
   AV2047: {
     taskPacketId: 'TP-2047',
@@ -121,7 +171,8 @@ export const T = {
     prerequisites: CC_PREREQ,
     estimatedTurnaround: 'One office visit, may need a second visit',
     deadlineISO: at(4, 17),
-    packet: ccPacket('TP-2047', 'Office of the Joint Sub-Registrar and Record Keeper', 'Old Market Road, Riverside Extension Ward 14', 'SMP-RVE-2026-01133', 2),
+    workflowId: 'certified_copy',
+    packet: ccPacket('TP-2047', 'Office of the Joint Sub-Registrar and Record Keeper', 'Old Market Road, Riverside Extension Ward 14', 'SMP-RVE-2026-01133', 2, LOCATIONS.RVE14),
   },
   AV2050: {
     taskPacketId: 'TP-2050',
@@ -133,7 +184,8 @@ export const T = {
     prerequisites: CC_PREREQ,
     estimatedTurnaround: 'About half a day at the office',
     deadlineISO: at(3, 13),
-    packet: ccPacket('TP-2050', 'Sub-Registrar Office, Lakeview Ward', 'Lake Road Annexe, Lakeview Ward', 'SMP-LKV-2026-00221', 2),
+    workflowId: 'certified_copy',
+    packet: ccPacket('TP-2050', 'Sub-Registrar Office, Lakeview Ward', 'Lake Road Annexe, Lakeview Ward', 'SMP-LKV-2026-00221', 2, LOCATIONS.LKV),
   },
   AV2038: {
     taskPacketId: 'TP-2038',
@@ -145,7 +197,8 @@ export const T = {
     prerequisites: CC_PREREQ,
     estimatedTurnaround: 'About half a day at the office',
     deadlineISO: at(1, 17),
-    packet: ccPacket('TP-2038', 'Sub-Registrar Office, Lakeview Ward', 'Lake Road Annexe, Lakeview Ward', 'SMP-LKV-2026-00198', 2),
+    workflowId: 'certified_copy',
+    packet: ccPacket('TP-2038', 'Sub-Registrar Office, Lakeview Ward', 'Lake Road Annexe, Lakeview Ward', 'SMP-LKV-2026-00198', 2, LOCATIONS.LKV),
   },
   AV2035: {
     taskPacketId: 'TP-2035',
@@ -157,7 +210,8 @@ export const T = {
     prerequisites: CC_PREREQ,
     estimatedTurnaround: 'About half a day at the office',
     deadlineISO: at(1, 13),
-    packet: ccPacket('TP-2035', 'Sub-Registrar Office, Greenfield Layout', '2nd floor, Civic Block, 4th Cross, Greenfield Layout', 'SMP-GFL-2026-00366', 2),
+    workflowId: 'certified_copy',
+    packet: ccPacket('TP-2035', 'Sub-Registrar Office, Greenfield Layout', '2nd floor, Civic Block, 4th Cross, Greenfield Layout', 'SMP-GFL-2026-00366', 2, LOCATIONS.GFL),
   },
   AV2032: {
     taskPacketId: 'TP-2032',
@@ -169,9 +223,11 @@ export const T = {
     prerequisites: ['Fee amount is prepaid by Arth'],
     estimatedTurnaround: 'Under 2 hours at the office',
     deadlineISO: at(0, 17),
+    workflowId: 'fee_payment',
     packet: {
       id: 'TP-2032',
       officeName: 'Taluk Office, Lakeview Ward',
+      officeLocation: LOCATIONS.LKV_TALUK,
       officeAddressLine: 'Ground floor, Revenue Building, Lakeview Ward',
       officeHours: 'Mon to Fri, 10:00 AM to 5:00 PM',
       counter: 'Fee counter 1',
@@ -195,7 +251,8 @@ export const T = {
     prerequisites: CC_PREREQ,
     estimatedTurnaround: 'About half a day at the office',
     deadlineISO: at(-4, 17),
-    packet: ccPacket('TP-2029', 'Sub-Registrar Office, Riverside Extension', 'Block B, Old Mill Compound, Riverside Extension', 'SMP-RVE-2026-00870', 2),
+    workflowId: 'certified_copy',
+    packet: ccPacket('TP-2029', 'Sub-Registrar Office, Riverside Extension', 'Block B, Old Mill Compound, Riverside Extension', 'SMP-RVE-2026-00870', 2, LOCATIONS.RVE),
   },
   AV2017: {
     taskPacketId: 'TP-2017',
@@ -207,9 +264,16 @@ export const T = {
     prerequisites: CC_PREREQ,
     estimatedTurnaround: 'About half a day at the office',
     deadlineISO: at(-1, 17),
-    packet: ccPacket('TP-2017', 'Sub-Registrar Office, Greenfield Layout', '2nd floor, Civic Block, 4th Cross, Greenfield Layout', 'SMP-GFL-2026-00290', 2),
+    workflowId: 'certified_copy',
+    packet: ccPacket('TP-2017', 'Sub-Registrar Office, Greenfield Layout', '2nd floor, Civic Block, 4th Cross, Greenfield Layout', 'SMP-GFL-2026-00290', 2, LOCATIONS.GFL),
   },
 } satisfies Record<string, TaskTemplate>;
+
+/** Arth remarks for field-step proof (arrival, collection). */
+export const STEP_REJECTION_PRESETS = [
+  'The office name board is not visible. Please retake the arrival photo from the entrance.',
+  'The photo is too dark to read. Please retake it in better light.',
+];
 
 export const REJECTION_PRESETS = [
   'Page 2 is blurry. Please upload a clearer photo.',

@@ -30,12 +30,20 @@ npm run dev            # http://localhost:5180  (prototype controls included)
 1. Open `/work`. "Full demo" opens on **one** priority task (AV-2035, *Retake page 2*), then compact **Also to do** rows, a quiet **Waiting for Arth** section, and finished work behind the **History** switch.
 2. **Offers → AV-2041 → I'm available.** The screen says *Response received. Waiting for confirmation.* and explains what happens next. No job exists yet.
 3. **Demo → Dispatch rounds → Close round and pick winner.** The offer shows *Job confirmed* with **Go to job**, and the job becomes the next task in My work.
-4. Open the job → **Start work** → **I visited the office** → **I collected the document** → **Add photos** (use *Use a sample photo* twice), tick the check, **Send for review**. The job now shows a calm *Submitted to Arth* state with no buttons.
-5. **Demo → Request changes.** The job shows *Retake page 2* with the reason, the flagged page and *Kept* on the others; earlier steps stay done. **Retake page 2** opens page slots: replace only page 2 (camera, gallery or sample), then **Send again**.
-6. **Demo → Approve photos.** Then **Hand over documents** → pack → *Courier collected* → **Report handover**. The status reads *Waiting for Arth to confirm*.
+4. Open the job → **Start work** → **Take arrival photo** (full-screen camera, then location is read automatically) → **Submit proof** → **Take collection photo** → **Add photos** (one shot per page) → **Submit for Arth review**. The job now shows a calm *Submitted to Arth* state with no buttons. In the demo the camera and location are **simulated** (orange SIMULATION banner); see *Field proof* below.
+5. **Demo → Request changes.** The job shows *Retake page 2* with the reason, the flagged page and *Kept* on the others; earlier steps stay done. **Retake page 2** opens the camera for page 2 only, then **Send again**.
+6. **Demo → Approve photos.** Then **Hand over documents** → pack → *Courier collected* → **Report handover** (takes a handover photo). The status reads *Waiting for Arth to confirm*.
 7. **Demo → Confirm received by Arth → Close job.** Only now does the job show *Work completed*, as a read-only record, and it moves to History.
 
-Other scenarios (Demo → Scenario): fresh offer and empty work, two vendors interested (switch persona to see "Assigned to another vendor"), expiring and withdrawn offers (with a very long office name), job just confirmed, QC rework, blocker plus extra-fee approval, handover, no network, cancellation/reassignment.
+Other scenarios (Demo → Scenario): fresh offer and empty work, two vendors interested (switch persona to see "Assigned to another vendor"), expiring and withdrawn offers (with a very long office name), job just confirmed, QC rework, blocker plus extra-fee approval, handover, no network, cancellation/reassignment, and the field-proof scenes 10 to 15 (arrival/collection/3 pages, wrong place then retry, location permission blocked, photos not allowed at the counter, QC loop to handover, completed job with proof history), and **16. Messages with Arth**.
+
+### Messages and Call Arth
+
+Each job has an in-app conversation with Arth Operations (`/work/:id/messages`), opened from the job's **Help** button, its *Help and problems* section, notifications, or Account → Help. Arth replies are simulated in demo builds (Demo → **Messages**). **Call Arth** is a plain `tel:` link to the number in `VITE_ARTH_SUPPORT_PHONE`; none is configured in this repo, so it shows *Calling is not set up · Prototype only*. Messages and calls never approve proof, fees or steps. Details: `ARTH_VENDOR_COMMUNICATION_HANDOFF.md`.
+
+### Field proof (camera + location)
+
+Every vendor field step (arrival, collection, document pages, handover) is proved with a photo taken **in the app's own camera view** plus a fresh location reading. There is no gallery, file picker or drag-drop. The rules per step live in `src/domain/workflows.ts`; checks in `src/domain/verification.ts`; camera/location access in `src/capture/`. Demo → **Field proof capture (simulation)** switches between simulated and real device capture and sets the simulated location result (at the office, 2 km away, poor accuracy, permission denied, GPS off, timeout) and camera result. Offices use **fictional coordinates in open ocean**, so with simulation off a real phone always shows "not at the office": that is expected. Full details: `ARTH_VENDOR_FIELD_VERIFICATION_HANDOFF.md`.
 
 The Demo panel also has: an **Advance clock** control (the mock server clock is authoritative for expiry), **network online / flaky / offline** (flaky applies a request but loses the acknowledgement, to exercise idempotent retry), server delay, persona switch, issue replies, fee approval, and a synthetic event log.
 
@@ -49,14 +57,15 @@ src/
   domain/         typed entities, state transitions, vendor commands, vendor-scoped selectors, evidence validation, expiry sweep
   mock/           fictional fixtures, deterministic scenarios, async mock server adapter, store, in-memory photo previews,
                   ops.ts (simulated Ops/system authority: DEMO ONLY)
-  features/       offers, jobs, evidence, issues, handover, notifications, account, auth (welcome)
+  capture/        getUserMedia rear camera, frame grab, one-shot geolocation, labelled simulator
+  features/       offers, jobs, proof (camera capture, proof history), issues, handover, notifications, account, auth (welcome)
   demo/           prototype controls panel and drawer (NOT vendor UI)
   tests/          unit + interaction tests
 public/           manifest, service worker (static shell only), icons (temporary monogram)
 scripts/          screenshots.mjs
 ```
 
-**Fake data lives in** `src/mock/fixtures.ts` (vendors, offices, task packets, review reasons) and `src/mock/scenarios.ts` (scenes built by replaying real domain commands). Demo state is kept in `localStorage` under `arth-vendor-prototype:demo-state:v1`; **Reset sample data** in the Demo panel restores it. Photo previews are in-memory object URLs that are revoked on remove or replace and never persisted or uploaded.
+**Fake data lives in** `src/mock/fixtures.ts` (vendors, offices, task packets, review reasons) and `src/mock/scenarios.ts` (scenes built by replaying real domain commands). Demo state is kept in `localStorage` under `arth-vendor-prototype:demo-state:v3` (older keys are removed on load); **Reset sample data** in the Demo panel restores it. Photo previews are in-memory object URLs that are revoked on retake, remove or close and never persisted or uploaded. Real-device location readings are stripped before anything is written to `localStorage` (only the outcome and distance are kept).
 
 ## Rules the prototype enforces (and tests)
 
@@ -65,11 +74,13 @@ scripts/          screenshots.mjs
 - **Single winner.** `closeRoundAndSelect` picks exactly one interested, eligible, under-capacity vendor by a deterministic rule (lowest active load, then highest trust score, then stable id; never response timing) and rejects a second close of the same round.
 - **Expired/withdrawn offers cannot be accepted.** Server-clock checks happen on every response, not only via the UI countdown.
 - **Idempotency.** Each vendor intent carries a request key that is reused across retries. Replays change nothing (no duplicate response, version, event or notification).
+- **No step advances without its proof.** Field steps cannot be marked done by a button; the (mock) server re-checks photo count, live-capture source and the location verdict. Mismatch, poor accuracy, stale, denied and unavailable readings are refused, never silently passed. Exceptions (e.g. photos not allowed) only waive a requirement after the simulated Arth approves them.
 - **Evidence never self-approves.** Submissions are versioned. Only `mock/ops.ts` (which rejects a vendor actor) can approve or reject, and a rejection needs a reason.
 - **Handover claim ≠ Arth receipt ≠ completion.** These are three separate states, each with its own wording.
 - **Revocation.** Cancel, reassign or "I can't continue" removes the instruction packet and blocks further vendor actions. Reassign opens a new round that excludes the previous vendor.
 - **Extra fees** are requested in-app and shown as *Needs Arth approval* until the simulated Ops decides, kept separate from the payout.
-- **No WhatsApp, phone or SMS** links or copy anywhere. Rendered vendor pages are scanned for this in tests.
+- **No WhatsApp or SMS** links or copy anywhere. The only `tel:` link is Call Arth, and only when an approved support number is configured. Rendered vendor pages are scanned for this in tests.
+- **Messages are not approvals.** Sending or receiving a message never changes job, step, proof, QC or fee state; fee talk is pointed to the structured extra-fee request.
 
 ESLint blocks vendor `features/`, `components/` and `domain/` from importing `mock/ops` or `demo/`.
 
